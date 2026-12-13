@@ -68,6 +68,12 @@ grep -q "코드 지도를 설치합니다" "$tmp/a.log" && fail "CHANGELING_CODE
 [ ! -e "$CLAUDE_CONFIG_DIR/.ponytail-statusline-nudged" ] || fail "--no-companions 인데 ponytail 의 표시 파일을 만들었다"
 changeling skills --show changeling:dream | grep -q "할 일 보기" || fail "뒤 정리가 읽을 정리 절차를 도구로 읽을 수 없다"
 ok "설치된 스킬을 도구로 읽는다"
+[ -f "$CHANGELING_HOME/kit/.source" ] && [ "$(cat "$CHANGELING_HOME/kit/.source")" = "$here" ] || fail "설치본(~/.changeling/kit)이 만들어지지 않았다"
+from=$(claude plugin list --json | python3 -c 'import json,sys; print([p.get("readFromFolder") or p["installPath"] for p in json.load(sys.stdin) if p["id"].startswith("changeling@")][0])')
+case "$from" in "$CHANGELING_HOME/kit/plugin") ;; *) fail "플러그인을 설치본이 아닌 곳에서 읽는다: $from" ;; esac
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); assert c["cli"]==sys.argv[2], c["cli"]' "$CHANGELING_HOME/config.json" "$CHANGELING_HOME/kit/plugin/scripts/changeling.py" || fail "예약 실행이 부를 도구가 설치본을 가리키지 않는다"
+[ -f "$CHANGELING_BRAIN/.changeling/tool/scripts/changeling.py" ] && [ -f "$CHANGELING_BRAIN/.changeling/tool/skills/work/SKILL.md" ] || fail "두뇌 안에 도구 사본이 없다"
+ok "설치본에서 돌고, 두뇌 안에 도구 사본이 있다"
 
 # 2. 다시 돌려도 사용자 수정이 남는다
 echo "- 역할: 기획 (출처: 세션, 사용자)" >>"$CHANGELING_BRAIN/profile.md"
@@ -107,12 +113,67 @@ case " $(plugin_ids) " in *" changeling@"*|*" changeling-view@"*) fail "제거 �
 [ ! -e "$CLAUDE_CONFIG_DIR/skills/acme-expense" ] || fail "제거 뒤에도 스킬 연결이 남았다"
 [ -f "$CHANGELING_BRAIN/profile.md" ] && [ -f "$CHANGELING_BRAIN/process/acme-expense/SKILL.md" ] || fail "제거가 두뇌를 건드렸다"
 ok "제거해도 두뇌는 남는다"
+[ ! -e "$CHANGELING_HOME/kit" ] && [ ! -e "$CHANGELING_BRAIN/.changeling/tool" ] || fail "제거 뒤에도 설치본이나 두뇌 안의 도구 사본이 남았다"
+ok "제거하면 설치본과 도구 사본도 빠진다"
 [ "$(allow)" = "Bash(git status)" ] || fail "제거 뒤 허용 규칙이 원래대로 돌아오지 않았다: $(allow)"
 grep -q '"theme": "dark"' "$CLAUDE_CONFIG_DIR/settings.json" || fail "제거가 사용자의 다른 설정을 건드렸다"
 ok "제거하면 넣었던 허용 규칙만 빠진다"
 [ ! -e "$SCHED_LOG.on" ] && [ -z "$(find "$CHANGELING_LAUNCHD_DIR" "$XDG_CONFIG_HOME" -type f 2>/dev/null)" ] || fail "제거 뒤에도 예약 실행이 남았다"
 changeling schedule status | grep -q "예약 실행: 꺼짐" || fail "제거 뒤 예약 실행이 꺼짐으로 나오지 않는다"
 ok "제거하면 예약 실행도 내려간다"
+
+# 4b. 원본을 고쳐도 설치본은 그대로이고, 다시 설치하면 바뀐다. --live 는 원본을 그대로 쓴다
+fresh g
+src="$tmp/g/src"
+mkdir -p "$src"
+for p in .claude-plugin plugin view install.sh uninstall.sh dev.sh; do cp -R "$here/$p" "$src/$p"; done
+sh "$src/install.sh" --no-companions --no-schedule >"$tmp/g.log" 2>&1 || { cat "$tmp/g.log"; fail "복사본에서 설치 실패"; }
+echo "# 고치는 중" >>"$src/plugin/scripts/changeling.py"
+echo "고치는 중" >>"$src/plugin/skills/work/SKILL.md"
+! grep -q "고치는 중" "$CHANGELING_HOME/kit/plugin/scripts/changeling.py" || fail "원본을 고치자 설치본도 바뀌었다"
+out=$(printf '%s' '{"source":"startup"}' | CHANGELING_CLAUDE=none "$CHANGELING_HOME/kit/plugin/bin/changeling" hook session-start)
+! grep -q "고치는 중" "$CHANGELING_BRAIN/.changeling/tool/skills/work/SKILL.md" || fail "원본을 고치자 두뇌 안의 사본이 바뀌었다"
+sh "$src/install.sh" --no-companions --no-schedule >"$tmp/g2.log" 2>&1 || { cat "$tmp/g2.log"; fail "다시 설치 실패"; }
+grep -q "고치는 중" "$CHANGELING_HOME/kit/plugin/scripts/changeling.py" || fail "다시 설치했는데 설치본이 바뀌지 않았다"
+grep -q "고치는 중" "$CHANGELING_BRAIN/.changeling/tool/skills/work/SKILL.md" || fail "다시 설치했는데 두뇌 안의 사본이 바뀌지 않았다"
+[ ! -e "$CHANGELING_HOME/kit.new" ] && [ ! -e "$CHANGELING_HOME/kit.old" ] || fail "바꿔 넣고 남은 임시 폴더가 있다"
+grep -q "설치본: $CHANGELING_HOME/kit" "$tmp/g2.log" || fail "설치 방식 안내에 설치본이 나오지 않는다"
+sh "$CHANGELING_HOME/kit/install.sh" --no-companions --no-schedule >"$tmp/g3.log" 2>&1 || { cat "$tmp/g3.log"; fail "설치본 안의 install.sh 실패"; }
+[ "$(cat "$CHANGELING_HOME/kit/.source")" = "$src" ] || fail "설치본 안의 install.sh 가 설치본을 망가뜨렸다"
+ok "원본을 고쳐도 설치본은 그대로, 다시 설치하면 바뀐다"
+sh "$src/install.sh" --live --no-companions --no-schedule >"$tmp/g4.log" 2>&1 || { cat "$tmp/g4.log"; fail "--live 설치 실패"; }
+from=$(claude plugin list --json | python3 -c 'import json,sys; print([p.get("readFromFolder") or p["installPath"] for p in json.load(sys.stdin) if p["id"].startswith("changeling@")][0])')
+[ "$from" = "$src/plugin" ] || fail "--live 인데 원본에서 읽지 않는다: $from"
+[ ! -e "$CHANGELING_HOME/kit" ] || fail "--live 인데 쓰이지 않는 예전 설치본이 남았다"
+sh "$src/install.sh" --no-companions --no-schedule >"$tmp/g5.log" 2>&1 || { cat "$tmp/g5.log"; fail "설치본으로 되돌리기 실패"; }
+sh "$CHANGELING_HOME/kit/uninstall.sh" >"$tmp/gu.log" 2>&1 || { cat "$tmp/gu.log"; fail "설치본 안의 uninstall.sh 실패"; }
+[ ! -e "$CHANGELING_HOME/kit" ] || fail "설치본 안의 uninstall.sh 가 설치본을 지우지 못했다"
+grep -q "python3 $src/plugin/scripts/dense_setup.py remove" "$tmp/gu.log" || { cat "$tmp/gu.log"; fail "설치본을 지운 뒤 안내가 원본을 가리키지 않는다"; }
+ok "--live 는 원본에서 읽고, 설치본 안의 uninstall.sh 도 돈다"
+
+# 4c. 개발 모드: 실제 설정을 건드리지 않고 이 폴더의 플러그인을 띄운다
+fresh h
+echo '{"brain": "/real/brain"}' >"$tmp/h-config.json"
+mkdir -p "$CHANGELING_HOME" && cp "$tmp/h-config.json" "$CHANGELING_HOME/config.json"
+mkdir -p "$tmp/h/fake"
+cat >"$tmp/h/fake/claude" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" >"$DEV_ARGS"
+env | grep '^CHANGELING_' | sort >"$DEV_ENV"
+STUB
+chmod +x "$tmp/h/fake/claude"
+DEV_ARGS="$tmp/h/args" DEV_ENV="$tmp/h/env" CHANGELING_DEV_DIR="$tmp/h/dev" PATH="$tmp/h/fake:$PATH" \
+  sh "$here/dev.sh" -- -p "안녕" >"$tmp/h.log" 2>&1 || { cat "$tmp/h.log"; fail "dev.sh 실패"; }
+[ -f "$tmp/h/dev/brain/_schema.md" ] || fail "dev.sh 가 임시 두뇌를 만들지 않았다"
+grep -qx -- "--plugin-dir" "$tmp/h/args" && grep -qx "$here/plugin" "$tmp/h/args" && grep -qx "$here/view" "$tmp/h/args" \
+  && grep -qx -- "-p" "$tmp/h/args" && grep -qx "안녕" "$tmp/h/args" || { cat "$tmp/h/args"; fail "dev.sh 가 claude 에 넘긴 인자가 이상하다"; }
+grep -qx "CHANGELING_HOME=$tmp/h/dev/home" "$tmp/h/env" && grep -qx "CHANGELING_BRAIN=$tmp/h/dev/brain" "$tmp/h/env" \
+  && grep -qx "CHANGELING_LAUNCHD_DIR=$tmp/h/dev/launchd" "$tmp/h/env" || { cat "$tmp/h/env"; fail "dev.sh 가 임시 자리를 넘기지 않았다"; }
+cmp -s "$tmp/h-config.json" "$CHANGELING_HOME/config.json" || fail "dev.sh 가 실제 설정을 건드렸다"
+grep -q '"auto_dream": "nudge"' "$tmp/h/dev/home/config.json" || fail "dev.sh 의 임시 두뇌가 뒤 정리를 알아서 돌린다"
+eval "$(CHANGELING_DEV_DIR="$tmp/h/dev" sh "$here/dev.sh" env)"
+python3 "$here/plugin/scripts/changeling.py" status | grep -q "$tmp/h/dev/brain" || fail "dev.sh env 가 임시 두뇌를 가리키지 않는다"
+ok "개발 모드는 임시 자리만 쓴다"
 
 # 5. skills 폴더 방식
 fresh b

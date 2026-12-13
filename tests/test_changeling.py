@@ -2,7 +2,10 @@
 
 모든 테스트는 임시 폴더의 두뇌·설정·Claude 설정 폴더만 쓴다. 실제 ~/.claude, ~/.changeling은 건드리지 않는다.
 """
+import argparse
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -11,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 CHANGELING = Path(__file__).resolve().parent.parent / "plugin" / "scripts" / "changeling.py"
@@ -3297,6 +3301,95 @@ class AdoptTest(WithFakeClaude):
         items = self.plan()
         self.assertIn("처리: keep\t", items["instructions"])
         self.assertIn("링크", items["instructions"])
+
+
+class ProjectTest(Base):
+    """두뇌 안의 도구 사본: Claude 프로젝트의 폴더 접근처럼 두뇌 폴더만 열리고 훅이 돌지 않는 곳에서 쓰는 길."""
+
+    def tool(self):
+        return self.brain / ".changeling" / "tool"
+
+    def test_init_puts_a_tool_copy_in_the_brain_that_git_ignores(self):
+        t = self.tool()
+        self.assertTrue((t / "scripts" / "changeling.py").exists())
+        self.assertTrue((t / "skills" / "work" / "SKILL.md").exists(), "절차를 읽을 스킬 사본이 없다")
+        self.assertFalse((t / "eval").exists(), "검색 평가 자료까지 복사했다")
+        self.assertFalse(list(t.rglob("__pycache__")))
+        r = subprocess.run(["git", "status", "--porcelain"], cwd=self.brain, capture_output=True, text=True, env=self.env)
+        self.assertNotIn(".changeling", r.stdout, "도구 사본이 두뇌의 git 에 들어간다")
+
+    def test_copy_is_left_alone_until_the_kit_changes(self):
+        stamp = (self.tool() / ".stamp").read_text(encoding="utf-8")
+        marker = self.tool() / "scripts" / "marker"
+        marker.write_text("x", encoding="utf-8")
+        self.hook("session-start", {"source": "startup"})
+        self.assertTrue(marker.exists(), "바뀐 것이 없는데 사본을 다시 만들었다")
+        m = load(self.env)
+        (self.tool() / ".stamp").write_text("old", encoding="utf-8")  # 키트가 바뀐 것과 같다
+        with unittest.mock.patch.dict(os.environ, self.env):
+            self.assertTrue(m.install_tool(self.brain))
+        self.assertFalse(marker.exists(), "키트가 바뀌었는데 사본을 새로 맞추지 않았다")
+        self.assertEqual((self.tool() / ".stamp").read_text(encoding="utf-8"), stamp)
+
+    def test_the_copy_finds_its_brain_without_config_or_env(self):
+        env = dict(self.env, CHANGELING_HOME=str(self.tmp / "elsewhere"))  # ~/.changeling 이 없는 곳(프로젝트의 기기 셸)
+        env.pop("CHANGELING_BRAIN")
+        script = self.tool() / "scripts" / "changeling.py"
+        r = subprocess.run([sys.executable, str(script), "status"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(str(self.brain), r.stdout)
+        r = subprocess.run([sys.executable, str(script), "context"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("두뇌 안의 도구 사본으로 돌고 있다", r.stdout)
+        self.assertIn(str(self.tool() / "skills"), r.stdout)
+        self.assertIn(str(self.brain), r.stdout)
+        r = subprocess.run([sys.executable, str(script), "new", "domain", "billing", "--desc", "청구"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.brain / "domain" / "billing.md").exists(), "사본이 다른 두뇌에 썼다")
+        self.assertFalse((self.tmp / "elsewhere" / "config.json").exists() and
+                         "cli" in json.loads((self.tmp / "elsewhere" / "config.json").read_text(encoding="utf-8")))
+
+    def test_context_from_the_installed_tool_has_no_preface(self):
+        out = self.changeling("context").stdout
+        self.assertNotIn("도구 사본으로 돌고", out)
+        self.assertIn("[changeling]", out)
+
+    def test_project_prints_the_guide_and_off_removes_the_copy_for_good(self):
+        out = self.changeling("project").stdout
+        self.assertIn(str(self.brain), out)
+        self.assertIn(f'$HOME/mnt/{self.brain.name}/.changeling/tool/scripts/changeling.py" context', out)
+        self.changeling("project", "--off")
+        self.assertFalse(self.tool().exists())
+        self.hook("session-start", {"source": "startup"})
+        self.assertFalse(self.tool().exists(), "껐는데 세션 시작이 사본을 다시 만들었다")
+        self.changeling("project")
+        self.assertTrue((self.tool() / "scripts" / "changeling.py").exists(), "다시 켜지 않았다")
+
+    def test_no_commit_where_files_cannot_be_deleted(self):
+        (self.brain / "profile.md").write_text("바뀜\n", encoding="utf-8")
+        m = load(self.env)
+        real = Path.unlink
+
+        def unlink(p, *a, **kw):
+            if p.name == "changeling-probe":
+                raise PermissionError(1, "Operation not permitted")
+            return real(p, *a, **kw)
+        before = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=self.brain, capture_output=True, text=True,
+                                env=self.env).stdout
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(Path, "unlink", unlink):
+            self.assertFalse(m.deletable(self.brain / ".git"))
+            self.assertFalse(m.snapshot(self.brain, "x"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                m.cmd_commit(argparse.Namespace(message="x"))
+        self.assertIn("커밋하지 않았습니다", out.getvalue())
+        after = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=self.brain, capture_output=True, text=True,
+                               env=self.env).stdout
+        self.assertEqual(before, after)
+        self.assertFalse((self.brain / ".git" / "index.lock").exists())
+        self.changeling("commit", "-m", "지울 수 있는 곳에서는 커밋한다")
+        self.assertFalse((self.brain / ".git" / "changeling-probe").exists(), "시험 파일이 남았다")
 
 
 if __name__ == "__main__":

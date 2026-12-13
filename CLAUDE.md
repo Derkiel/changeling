@@ -5,8 +5,15 @@
 - `plugin/`: Claude Code 플러그인. 훅(`hooks/hooks.json`), 스킬(`skills/`), 서브에이전트(`agents/`), 도구(`scripts/changeling.py`), 코드 지도(`scripts/codemap.py`, 엔진의 잠금 파일은 `codemap/`), 두뇌 템플릿(`templates/brain/`).
 - `references/`: 이 키트를 만드는 데 쓴 자료. 사용자가 새 자료(링크, 게시물, 글)를 주면 `references/README.md`의 "새 자료가 들어오면" 순서를 따른다.
 - `view/`: 작업 현황 패널(Claude Code mod, 이름 `changeling-view`). 고친 뒤에는 `claude plugin validate ./view --strict`와 `claude plugin test ./view`를 돌린다.
+- `install.sh`, `uninstall.sh`, `dev.sh`: 설치, 제거, 개발 모드.
 - `tests/`: 고친 뒤에는 `python3 -m unittest discover -s tests`를 돌린다. 설치 스크립트를 고쳤으면 `sh tests/test_install.sh`도 돌린다. 둘 다 임시 폴더만 쓴다.
   훅, 규약, 스킬을 고쳤으면 `sh tests/live_check.sh`(실제 세션을 띄워 구독 사용량을 쓴다. 묶음 여섯을 동시에 돌려 3~4분 걸린다. 일부만 돌리려면 `ONLY="1 6"`. 이 컴퓨터의 사용자 설정은 싣지 않고 돈다. 통과한 까닭이 키트가 아니라 개인 지침일 수 있어서다), 의미 검색을 고쳤으면 `sh tests/dense_check.sh`(약 0.5GB를 받아 임시 폴더에 1.2GB로 푼다), 코드 지도를 고쳤으면 `sh tests/codemap_check.sh`(약 25MB를 받아 임시 폴더에 약 125MB로 푼다)도 돌린다.
+
+설치한 채로 고치기
+
+- 설치본은 `~/.changeling/kit`이고 이 폴더와 나뉘어 있다. 이 폴더를 고쳐도 쓰고 있는 설치에는 들어가지 않는다. 반영은 `sh install.sh`를 다시 돌린다.
+- 고치는 중인 것을 실제 세션으로 볼 때는 `./dev.sh`를 쓴다(임시 두뇌와 설정 `.dev/`). 실제 두뇌에서 시험하지 않는다.
+- 훅이 돌지 않는 곳(Claude 프로젝트의 폴더 접근)에서는 두뇌 안의 도구 사본(`<두뇌>/.changeling/tool`)이 쓰인다. 도구를 고칠 때 이 사본으로도 돌아야 한다(`tests/test_changeling.py`의 `ProjectTest`).
 
 지킬 것
 
