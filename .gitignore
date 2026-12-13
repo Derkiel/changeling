@@ -1,0 +1,5 @@
+# 남의 저작물(게시물 전문, 이미지, 받아쓰기)은 로컬에만 둔다
+references/raw/
+__pycache__/
+*.pyc
+.DS_Store

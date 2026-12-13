@@ -1,0 +1,90 @@
+{"q": "할인율 구간별 승인 누가 해?", "gold": ["discount-approval"], "type": "exact"}
+{"q": "견적서 양식 필수 항목 뭐뭐야", "gold": ["quote-form"], "type": "exact"}
+{"q": "청구서 양식 좀 찾아줘", "gold": ["invoice-form"], "type": "exact"}
+{"q": "전자 세금계산서 누가 발행해줌?", "gold": ["세금계산서-발행"], "type": "exact"}
+{"q": "무료 체험 연장 조건 알려줘", "gold": ["trial-extension"], "type": "exact"}
+{"q": "lead handoff 기준 좀", "gold": ["lead-handoff"], "type": "exact"}
+{"q": "가동률 보장 몇프로야", "gold": ["서비스수준-약정"], "type": "exact"}
+{"q": "미수금 독촉 순서 알려줘", "gold": ["미수금-관리"], "type": "exact"}
+{"q": "2단계 인증 문제 문의 오면 어떻게 해", "gold": ["account-recovery"], "type": "exact"}
+{"q": "법인카드 쓸 수 있는 항목이 뭐야", "gold": ["법인카드-사용"], "type": "exact"}
+{"q": "경조사 휴가 며칠 줘?", "gold": ["sick-leave"], "type": "exact"}
+{"q": "수상한 메일 받았는데 어디 신고해", "gold": ["phishing-report"], "type": "exact"}
+{"q": "postmortem template 어디있어", "gold": ["postmortem-template"], "type": "exact"}
+{"q": "판매 협력사 마진 얼마야", "gold": ["partner-terms"], "type": "exact"}
+{"q": "사내 용어 줄임말 모아둔거 있어?", "gold": ["glossary"], "type": "exact"}
+{"q": "견적서에 뭐뭐 적어야돼", "gold": ["quote-form"], "type": "particle"}
+{"q": "안쓴 연차가 이월되나?", "gold": ["연차-휴가"], "type": "particle"}
+{"q": "출장가려면 며칠전에 신청해야돼", "gold": ["business-trip"], "type": "particle"}
+{"q": "매달 내는 고객이 환불해달라는데 며칠까지 됨?", "gold": ["환불-규정"], "type": "particle"}
+{"q": "비밀번호가 몇자 이상이어야돼?", "gold": ["password-policy"], "type": "particle"}
+{"q": "해지하면 데이터 언제 지워져?", "gold": ["계약-해지"], "type": "particle"}
+{"q": "장애나면 제일먼저 뭐해야해", "gold": ["incident-response"], "type": "particle"}
+{"q": "거래처로 등록하려는데 서류 뭐 필요해", "gold": ["vendor-registration"], "type": "particle"}
+{"q": "노트북 구매하려면 누구 승인받아", "gold": ["purchase-request"], "type": "particle"}
+{"q": "회의록을 언제까지 올려야 하지", "gold": ["meeting-notes-template"], "type": "particle"}
+{"q": "병가쓰면 진단서도 내야됨?", "gold": ["sick-leave"], "type": "particle"}
+{"q": "요금제 내리면 차액도 환불해줌?", "gold": ["plan-change"], "type": "particle"}
+{"q": "미수금이 한달 넘으면 이자 붙여?", "gold": ["미수금-관리"], "type": "particle"}
+{"q": "법인카드로 상품권도 살수있어?", "gold": ["법인카드-사용"], "type": "particle"}
+{"q": "금요일에도 배포해도돼?", "gold": ["release-checklist"], "type": "particle"}
+{"q": "주간보고 언제까지 내야돼", "gold": ["weekly-report"], "type": "spacing"}
+{"q": "가격표 금액 부가세포함이야?", "gold": ["pricing-plans"], "type": "spacing"}
+{"q": "연차신청 며칠전에 해야함", "gold": ["연차-휴가"], "type": "spacing"}
+{"q": "출장정산 기한 알려줘", "gold": ["business-trip"], "type": "spacing"}
+{"q": "구매요청 양식 번호 뭐야", "gold": ["purchase-request"], "type": "spacing"}
+{"q": "자동갱신 조건이 뭐지", "gold": ["contract-renewal"], "type": "spacing"}
+{"q": "장애공지 누가 써?", "gold": ["장애-공지"], "type": "spacing"}
+{"q": "회의록 결정사항 어디에 적어", "gold": ["meeting-notes-template"], "type": "spacing"}
+{"q": "접근권한 신청 양식", "gold": ["access-request"], "type": "spacing"}
+{"q": "결제실패하면 몇번 재시도해", "gold": ["payment-failure"], "type": "spacing"}
+{"q": "고객등급 나누는 기준", "gold": ["고객-등급"], "type": "spacing"}
+{"q": "상담기록 보관기간 몇년", "gold": ["개인정보-처리"], "type": "spacing"}
+{"q": "교육비지원 한도 얼마", "gold": ["교육비-지원"], "type": "spacing"}
+{"q": "법인 카드 월 한도 얼마야", "gold": ["법인카드-사용"], "type": "spacing"}
+{"q": "세금 계산서 언제까지 발행해줘야해", "gold": ["세금계산서-발행"], "type": "spacing"}
+{"q": "월 요금제 refund 기한이 며칠이지", "gold": ["환불-규정"], "type": "mixed"}
+{"q": "CS 전화 몇시까지 받아", "gold": ["support-hours"], "type": "mixed"}
+{"q": "PO 양식 번호 뭐였지", "gold": ["발주서-작성"], "type": "mixed"}
+{"q": "NDA 유지기간 몇년이야", "gold": ["비밀유지계약"], "type": "mixed"}
+{"q": "법카 주말에 써도 되나", "gold": ["법인카드-사용"], "type": "mixed"}
+{"q": "비번 며칠마다 바꿔야함", "gold": ["password-policy"], "type": "mixed"}
+{"q": "SLA 미달이면 얼마 보상해줘", "gold": ["서비스수준-약정"], "type": "mixed"}
+{"q": "온보딩 첫주에 뭐 해야돼", "gold": ["onboarding-checklist"], "type": "mixed"}
+{"q": "릴리즈 무슨 요일에 해", "gold": ["release-checklist"], "type": "mixed"}
+{"q": "핫픽스 승인 누가 해줘", "gold": ["hotfix-process"], "type": "mixed"}
+{"q": "롤백 누가 결정하는거야", "gold": ["rollback-steps"], "type": "mixed"}
+{"q": "고객이 OTP 기기 잃어버렸대 어떻게 풀어줘", "gold": ["account-recovery"], "type": "mixed"}
+{"q": "월간 KPI 뭐뭐 넣어야해", "gold": ["월간-실적-보고"], "type": "mixed"}
+{"q": "트라이얼 며칠 더 줄 수 있어", "gold": ["trial-extension"], "type": "mixed"}
+{"q": "DC 몇프로까지 승인없이 가능", "gold": ["discount-approval"], "type": "mixed"}
+{"q": "한달짜리 쓰는 손님이 취소하고 돈 받고싶대 언제까지 가능?", "gold": ["환불-규정"], "type": "paraphrase"}
+{"q": "1년치 미리 낸 회사가 중간에 그만쓰겠대 얼마 돌려줘야해", "gold": ["annual-refund"], "type": "paraphrase"}
+{"q": "몸이 안좋아서 오늘 못나갈거같은데 누구한테 말해", "gold": ["sick-leave"], "type": "paraphrase"}
+{"q": "내 카드로 긁은 밥값 회사에서 메꿔주나", "gold": ["expense-claim"], "type": "paraphrase"}
+{"q": "여름에 일주일 통으로 놀러가려는데 언제 얘기해야돼", "gold": ["연차-휴가"], "type": "paraphrase"}
+{"q": "신입 오면 뭐부터 챙겨줘야하지", "gold": ["onboarding-checklist"], "type": "paraphrase"}
+{"q": "이직하게 됐는데 언제 얘기하고 뭐 내놔야돼", "gold": ["offboarding-steps"], "type": "paraphrase"}
+{"q": "지금 접속이 아예 안된대 뭐부터 해야해", "gold": ["incident-response"], "type": "paraphrase"}
+{"q": "더는 안쓰겠다는 손님 있는데 뭐부터 받아야돼", "gold": ["계약-해지"], "type": "paraphrase"}
+{"q": "값 좀 깎아달라는데 내 선에서 어디까지 돼", "gold": ["discount-approval"], "type": "paraphrase"}
+{"q": "답 못찾겠는 손님 질문 누구한테 토스해", "gold": ["support-escalation"], "type": "paraphrase"}
+{"q": "손님이 암호 까먹어서 못들어간대", "gold": ["account-recovery"], "type": "paraphrase"}
+{"q": "대표님 사칭한 거에 속아서 클릭했어 어떡해", "gold": ["phishing-report"], "type": "paraphrase"}
+{"q": "한주동안 한거 적어서 내는거 마감이 몇시지", "gold": ["weekly-report"], "type": "paraphrase"}
+{"q": "영어학원 다니려는데 회사에서 돈 보태주나", "gold": ["교육비-지원"], "type": "paraphrase"}
+{"q": "견적서 유효기간 며칠로 적어?", "gold": ["quote-form"], "type": "body"}
+{"q": "청구서 입금계좌 번호 알려줘", "gold": ["invoice-form"], "type": "body"}
+{"q": "노트북 잃어버리면 몇시간안에 신고해야해", "gold": ["device-security"], "type": "body"}
+{"q": "식대 1인당 얼마까지 인정돼", "gold": ["expense-claim"], "type": "body"}
+{"q": "수의계약 한도 얼마지", "gold": ["공공기관-가격"], "type": "body"}
+{"q": "배우자 출산휴가 며칠", "gold": ["sick-leave"], "type": "body"}
+{"q": "주말 장애 당번 전화번호", "gold": ["support-hours"], "type": "body"}
+{"q": "링크 눌렀으면 보안팀 내선 몇번", "gold": ["phishing-report"], "type": "body"}
+{"q": "자가용 출장 km당 얼마 줘", "gold": ["business-trip"], "type": "body"}
+{"q": "소개 파트너 수수료 몇프로", "gold": ["파트너-정산"], "type": "body"}
+{"q": "협상 단계 성사 확률 몇프로로 적어", "gold": ["sales-pipeline-stages"], "type": "body"}
+{"q": "연체 이자 연 몇프로", "gold": ["미수금-관리"], "type": "body"}
+{"q": "정기점검 무슨요일 몇시야", "gold": ["서비스수준-약정"], "type": "body"}
+{"q": "퇴직금 며칠안에 나와", "gold": ["offboarding-steps"], "type": "body"}
+{"q": "고성매가 뭐의 줄임말이야", "gold": ["glossary"], "type": "body"}

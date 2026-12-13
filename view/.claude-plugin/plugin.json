@@ -1,0 +1,7 @@
+{
+  "name": "changeling-view",
+  "version": "0.1.0",
+  "description": "세션 옆 패널에 지금 일하는 모델과 서브에이전트, 두뇌 상태를 한국어로 보여 준다",
+  "author": { "name": "changeling" },
+  "types": "./types/index.d.ts"
+}

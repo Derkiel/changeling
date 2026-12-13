@@ -1,0 +1,17 @@
+{
+  "name": "changeling",
+  "owner": { "name": "changeling" },
+  "description": "회사에서 AI Native로 일하기 위한 환경 키트",
+  "plugins": [
+    {
+      "name": "changeling",
+      "source": "./plugin",
+      "description": "전역 두뇌, 자기개선 루프, 스킬 라우팅을 한 번에 설치한다"
+    },
+    {
+      "name": "changeling-view",
+      "source": "./view",
+      "description": "세션 옆 패널에 진행 중 작업, 뒤 정리, 서브에이전트와 모델을 보여 준다"
+    }
+  ]
+}

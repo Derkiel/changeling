@@ -1,0 +1,20 @@
+shop/money.py 의 format_krw 가 음수일 때 '-1,000원'처럼 나오게 고쳐줘
+fix the flaky test in tests/test_orders.py::test_cancel
+useEffect cleanup 누락으로 메모리 릭 나는 것 같아. src/hooks/usePolling.ts 봐줘
+kubectl rollout restart deployment/api 해도 될까?
+SELECT * FROM orders WHERE created_at > now() - interval '1 day' 이 쿼리가 느린 이유
+gradle build 할 때 OutOfMemoryError: Java heap space 나는데 원인 찾아줘
+rebase 하다가 conflict 났어. src/main/java/com/shop/OrderService.java
+Dockerfile 멀티스테이지로 바꿔서 이미지 크기 줄여줘
+terraform plan 에서 aws_s3_bucket.logs 가 replace 된다는데 이유가 뭐야
+pytest -k test_refund 만 돌려줘
+README에 로컬 개발 환경 세팅 방법 추가해줘
+eslint no-unused-vars 경고 전부 정리해줘
+GitHub Actions에서 node 20으로 올리고 캐시 설정해줘
+redis connection pool size 설정 어디서 바꿔?
+이 함수 시간 복잡도 O(n^2)인데 줄일 수 있어?
+proto 파일 바꿨는데 generated 코드 다시 만들어줘
+CORS 에러 나는데 서버 설정 봐줘
+로그인 API에 rate limit 붙여줘
+타입스크립트 strict 모드 켜고 에러 고쳐줘
+이 정규식이 왜 이메일을 못 잡는지 봐줘: ^[a-z]+@[a-z]+$
