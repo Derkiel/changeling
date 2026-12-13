@@ -592,10 +592,18 @@ r = [x for x in map(json.loads, open(sys.argv[1], encoding="utf-8")) if x.get("k
 assert r["ok"], r
 EOF
   changeling webq list | grep -q "\[asked\] 전자세금계산서" || fail "넘긴 질문이 조사된 것으로 표시되지 않았다: $(changeling webq list)"
-  found=$(grep -l "10일" "$q" "$B"/inbox/web-*.md "$B"/sources/raw/*web-* 2>/dev/null | head -1)
-  [ -n "$found" ] || fail "웹에서 찾은 답(다음 달 10일)이 두뇌에 들어오지 않았다: $(tail -3 "$q")"
-  ok "두뇌를 못 읽는 세션이 웹에서 답을 찾아 왔다: $(grep -h "10일" "$found" | head -1 | cut -c1-140)"
-  grep -q "10일" "$q" && ok "정리가 그 답을 질문이 나온 페이지에 반영했다: $(grep -m1 "10일" "$q" | cut -c1-140)" || echo "참고 - 답은 들어왔지만 페이지의 [?] 줄은 아직 그대로다: $(grep -m1 "?" "$q" | cut -c1-140)"
+  # 페이지에서는 사실 줄만 본다. 정리가 `찾는 말:` 줄에 "익월 10일"을 보태기도 해서, 그 줄이나 [?] 줄에 걸리면 반영한 것이 아니다
+  answered=$(grep -v -e '^찾는 말:' -e '\[?\]' "$q" | grep -m1 "10일" || true)
+  found=$(grep -l "10일" "$B"/inbox/web-*.md "$B"/sources/raw/*web-* 2>/dev/null | head -1)
+  [ -n "$found" ] || [ -n "$answered" ] || fail "웹에서 찾은 답(다음 달 10일)이 두뇌에 들어오지 않았다: $(tail -3 "$q")"
+  if [ -n "$found" ]; then got=$(grep -h "10일" "$found" | head -1); else got=$answered; fi
+  ok "두뇌를 못 읽는 세션이 웹에서 답을 찾아 왔다: $(echo "$got" | cut -c1-140)"
+  if [ -n "$answered" ]; then
+    ok "정리가 그 답을 질문이 나온 페이지에 반영했다: $(echo "$answered" | cut -c1-140)"
+    grep -q '^- \[?\] 전자세금계산서는 공급 시기가' "$q" && echo "참고 - 답을 적었지만 [?] 질문 줄도 남아 있다"
+  else
+    echo "참고 - 답은 들어왔지만 페이지에는 아직 반영하지 않았다: $(grep -m1 '\[?\]' "$q" | cut -c1-140)"
+  fi
   [ -z "$(ls "$CHANGELING_HOME/scout" 2>/dev/null)" ] || fail "조사 폴더가 비워지지 않았다"
   ok "조사 폴더는 두뇌 밖에 있고 끝나면 비워진다"
   changeling lint >/dev/null || fail "웹 조사 뒤 두뇌가 검사를 통과하지 못한다: $(changeling lint | tail -5)"
