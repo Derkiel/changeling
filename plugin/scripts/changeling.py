@@ -188,7 +188,43 @@ def cfg():
         c["brain"] = os.environ["CHANGELING_BRAIN"]
     elif tool_brain():
         c["brain"] = str(tool_brain())
+    elif not CONFIG.exists() and os.environ.get("CLAUDE_CODE_REMOTE") == "true" and cloned_brain():
+        # 클라우드 세션(Claude Projects 의 클라우드 스레드 등): 설치도 설정도 없고, 프로젝트에 넣은 두뇌 저장소의 클론만 있다.
+        # 그 클론을 두뇌로 쓰되 뒤에서 도는 일은 모두 끈다. 여기서 쓴 것은 `changeling remote send` 로 보내고,
+        # 두뇌가 있는 컴퓨터의 `remote sync` 가 받아 정리한다(GUIDE 18.8)
+        c.update(brain=str(cloned_brain()), cloud=True, auto_dream="off", auto_exam=False, web_scout=False,
+                 dense=False, codemap=False)
     return c
+
+
+_CLONED = []
+
+
+def cloned_brain():
+    """클라우드 세션에서 두뇌 저장소의 클론을 찾는다. 스레드는 프로젝트의 저장소를 모두 같은 폴더 아래에 복제한다.
+    지금 폴더와 그 위, 그 옆 폴더, 홈 폴더 아래에서 두뇌의 표지(_schema.md, rules.md, log.md, evals/)가 모두 있는 첫 폴더."""
+    if _CLONED:
+        return _CLONED[0]
+    found = None
+    here = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    seen, cands = set(), [here, *list(here.parents)[:2]]
+    for base in (here.parent, Path.home(), Path("/home/user")):
+        with contextlib.suppress(OSError):
+            cands += sorted(d for d in base.iterdir() if d.is_dir() and not d.name.startswith("."))
+    for d in cands:
+        if d in seen:
+            continue
+        seen.add(d)
+        if all((d / f).exists() for f in ("_schema.md", "rules.md", "log.md", "evals")):
+            found = d
+            break
+    _CLONED.append(found)
+    return found
+
+
+def cloud():
+    """설치 없이 클라우드 세션에서 두뇌 저장소의 클론으로 돌고 있는가(cfg 참고)."""
+    return bool(cfg().get("cloud"))
 
 
 def brain():
@@ -441,6 +477,8 @@ def find_page(b, ref):
 
 
 def log(b, op, text):
+    if cloud():  # 클라우드 세션의 log.md 는 보내도 들이지 않는다. 받을 때 두뇌가 있는 컴퓨터가 한 줄 남긴다
+        return
     with open(b / "log.md", "a", encoding="utf-8") as fh:
         fh.write(f"- {today()} [{op}] {text}\n")
 
@@ -665,6 +703,17 @@ PROJECT_PREFACE = """[changeling] 지금 두뇌 안의 도구 사본으로 돌�
 """
 
 
+PROJECT_CLOUD_GUIDE = """이 프로젝트는 changeling 두뇌를 쓴다. 두뇌는 프로젝트에 넣은 저장소 {repo} 의 클론이다(회사 지식, 플레이북, 교훈. 원본은 사용자 컴퓨터의 두뇌다).
+- 세션 시작 글에 [changeling] 지침이 있으면(claude.ai 에 올린 changeling 플러그인, Remote Control 세션) 그 지침을 따르고 아래 둘째 줄은 건너뛴다.
+- 없으면 일을 시작하기 전에 키트를 받아 세션 시작 글을 읽는다: `[ -d /tmp/changeling-kit ] || git clone -q --depth 1 {kit} /tmp/changeling-kit; CLAUDE_CODE_REMOTE=true python3 /tmp/changeling-kit/plugin/scripts/changeling.py context`. 그 글의 `changeling <명령>`은 같은 경로의 python3 로 돌린다.
+- 두뇌 클론에서는 읽기와 보내기만 한다. 회사 전반에 쓰일 것(용어, 규정, 다른 팀의 방식)은 두뇌의 inbox/ 에 파일로 넣고, 사용자가 실수를 지적하면 고친 뒤 `changeling correction "<사용자 말 그대로>" --context "<하던 일>" --where "<프로젝트 이름>"`으로 남긴다. 남긴 것이 있으면 일을 끝내기 전에 `changeling remote send`로 보낸다.
+- 교정을 프로젝트 메모리에 적을 때, 이 프로젝트에만 해당하지 않는 것이면 같은 말로 위의 correction 도 남긴다. 프로젝트의 진행과 결정은 프로젝트 메모리에만 적는다.
+- 저장소의 `.claude/rules/` 와 `CLAUDE.md` 에 있는 기준은 두뇌의 확정된 기준에서 온 것이다. 바꿔야 하면 저장소를 고치지 말고 사용자에게 알린다."""
+
+PROJECT_HARVEST = """프로젝트 메모리에서 지난 실행 뒤 새로 생긴 항목을 읽는다. 사용자의 교정과 회사 전반에 쓰일 사실(용어, 규정, 다른 팀의 방식)만 고른다.
+교정은 사용자가 한 말을 메모리에 적힌 그대로 `changeling correction "<말>" --context "<메모리의 맥락>" --where "<프로젝트 이름>"`으로, 사실은 두뇌의 inbox/<날짜>-<주제>.md 파일로 남긴다(출처: 프로젝트 이름과 메모리 파일 이름).
+이미 보낸 항목은 프로젝트 메모리의 changeling-harvest.md 에 한 줄씩 적어 다시 보내지 않는다. 남긴 것이 있으면 `changeling remote send`. 없으면 아무것도 하지 않는다."""
+
 AGENTS_GUIDE = """## changeling 두뇌
 이 컴퓨터의 changeling 두뇌({brain})에 회사 지식, 플레이북, 교훈이 있다.
 - 일을 시작하기 전에 `python3 "{script}" context`를 돌리고, 나온 글을 세션 시작 지침으로 따른다.
@@ -684,11 +733,36 @@ def cmd_agents(a):
     print(AGENTS_GUIDE.format(brain=b, script=root / "scripts" / "changeling.py", skills=root / "skills"))
 
 
+def project_cloud(b, kit=""):
+    """클라우드 스레드가 두뇌를 쓰게 하는 순서와 프로젝트 지침에 넣을 글."""
+    remote = cfg().get("remote") or ""
+    if not kit:
+        here = Path(__file__).resolve().parent.parent.parent
+        kit = subprocess.run(["git", "-C", str(here), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip() \
+            if (here / ".git").exists() and shutil.which("git") else ""
+        kit = kit or "<키트 저장소 주소>"
+    repo = re.sub(r"\.git$", "", remote.rsplit("/", 1)[-1].rsplit(":", 1)[-1]) if remote else "<두뇌 저장소>"
+    print("Claude 프로젝트의 클라우드 스레드에서 이 두뇌를 쓰려면:\n")
+    print("1. 두뇌를 회사가 허락한 비공개 저장소에 올린다: " + (f"되어 있다({remote})" if remote else "changeling remote set <주소>"))
+    print("2. 프로젝트 설정 > Environment 에 그 저장소를 넣는다. 스레드마다 클론을 받는다.")
+    print("3. (권장) claude.ai 에 changeling 클라우드판 플러그인을 올린다: python3 tools/cloud_plugin.py build 로 만든 zip 을")
+    print("   claude.ai/customize/plugins 에서 Upload plugin. 스레드가 뜰 때 세션 시작 글을 싣는다.")
+    print("4. 이 프로젝트의 코드 저장소에 확정된 기준을 넣어 둔다: changeling criteria --write <저장소>")
+    print("   (클라우드 스레드는 저장소의 .claude/rules/ 와 CLAUDE.md 를 훅 없이 싣는다.)")
+    print("5. 프로젝트 지침에 아래를 붙여 넣는다:\n")
+    print(PROJECT_CLOUD_GUIDE.format(repo=repo, kit=kit))
+    print("\n6. (선택) 프로젝트 메모리를 두뇌로 거둬 오는 예약 작업. 코디네이터에게 \"매주 월요일 아침에 아래 일을 하는 예약 작업을 만들어\"라고 하고 붙인다:\n")
+    print(PROJECT_HARVEST)
+    print("\n두뇌가 있는 컴퓨터의 예약 실행이 15분마다 보낸 것을 받아 정리한다(changeling remote status).")
+
+
 def cmd_context(a):
     """세션 시작 훅이 싣는 글을 출력한다. 훅이 돌지 않는 곳에서 세션을 시작할 때 이것을 읽게 한다."""
     b = need_brain()
     out = session_start_text(b, {"source": "startup"})
-    if tool_brain():
+    if cloud():
+        out = cloud_preface(b) + "\n" + out
+    elif tool_brain():
         root = Path(__file__).resolve().parent.parent
         out = PROJECT_PREFACE.format(script=Path(__file__).resolve(), skills=root / "skills", agents=root / "agents") + "\n" + out
     print(out)
@@ -697,6 +771,9 @@ def cmd_context(a):
 def cmd_project(a):
     """Claude 프로젝트에서 두뇌를 쓰는 법을 보여 주고, 두뇌 안의 도구 사본을 새로 맞춘다. --off 는 사본을 지우고 다시 만들지 않는다."""
     b = need_brain()
+    if getattr(a, "cloud", False):
+        project_cloud(b, a.kit)
+        return
     dst = b / ".changeling" / "tool"
     if a.off:
         if tool_brain():
@@ -717,6 +794,210 @@ def cmd_project(a):
     print(f"\n도구 사본: {dst} ({'있음' if (dst / 'scripts' / 'changeling.py').exists() else '없음'})")
     print("클라우드에서만 도는 세션(기기 폴더 없이)은 두뇌에 닿지 않는다.")
 
+
+# ---------- 두뇌 원격: 클라우드 스레드와 두뇌 나누기 ----------
+# 두뇌는 이 컴퓨터의 폴더라 Claude Projects 의 클라우드 스레드에는 닿지 않는다. 사용자가 고른 비공개 git 원격에 두뇌를 올려 두면
+# 프로젝트에 그 저장소를 넣은 스레드가 클론을 두뇌로 쓴다. 스레드가 쓴 것은 원격의 `changeling-in/` 브랜치로만 오고,
+# 이 컴퓨터의 `remote sync` 가 받아 들일 것만 들인다. 받는 쪽이 하나라서 확정과 정리의 규칙(사용자의 말, 뒤 정리)이 그대로 지켜진다.
+
+INBOUND_PREFIX = "changeling-in/"
+# 클라우드에서 보낸 것 가운데 저절로 들이는 경로. 정리가 미확인으로 읽어 들이는 자리(inbox/)와, 훅 없이 남긴 교정의 발췌본뿐이다.
+# 그 밖의 경로(페이지, 규칙, 플레이북)를 고친 브랜치는 들이지 않고 남겨 두어 사용자가 보게 한다
+INBOUND_OK = re.compile(r"^(inbox/[^/].*|sources/raw/sessions/manual-[\w.-]+\.md)$")
+
+CLOUD_PREFACE = """[changeling] 지금 클라우드 세션에서 두뇌 저장소의 클론으로 돌고 있다: {brain}
+- 설치가 없으므로 `changeling <명령>`이 없으면 `python3 {script} <명령>`으로 돌린다. `changeling:<이름>` 절차는 Skill 도구로 부를 수 없으면 `{skills}/<이름>/SKILL.md`를 읽어 따른다.
+- 여기서는 읽기와 보내기만 한다. 회사 지식이 새로 나오면 `inbox/`에 파일로, 사용자가 실수를 지적하면 고친 뒤 `changeling correction "<사용자 말 그대로>" --context "<하던 일>" --where "<프로젝트 이름>"`으로 남긴다. 페이지·규칙·플레이북은 여기서 고치지 않는다(보내도 저절로 들어가지 않는다).
+- 남긴 것이 있으면 일을 끝내기 전에 `changeling remote send`로 보낸다. 두뇌가 있는 컴퓨터가 받아 정리하고, 교정은 교훈과 시험 문제가 된다.
+"""
+
+
+def remote_git(b, *args, timeout=60):
+    """원격과 주고받는 git. 암호를 묻느라 멈추지 않게 하고, 망이 느려도 예약 실행을 붙잡지 않게 시간을 둔다."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND=os.environ.get("GIT_SSH_COMMAND", "ssh -o BatchMode=yes"))
+    who = [] if subprocess.run(["git", "config", "user.email"], cwd=b, capture_output=True, text=True).stdout.strip() \
+        else ["-c", "user.name=changeling", "-c", "user.email=changeling@localhost"]
+    try:
+        return subprocess.run(["git", "-c", "core.quotepath=off", *who, *args], cwd=b, capture_output=True, text=True,
+                              env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "시간 초과")
+
+
+def branch_of(b):
+    return git(b, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip() or "main"
+
+
+def remote_sync(b, quiet=False):
+    """원격의 `changeling-in/` 브랜치를 받아 들일 것만 들이고, 이 컴퓨터의 두뇌를 원격에 올린다.
+    돌려주는 값: {"took": [브랜치], "held": [(브랜치, 까닭)], "corrections": n, "pushed": bool, "error": 글}"""
+    out = {"took": [], "held": [], "corrections": 0, "pushed": False, "error": ""}
+    if not cfg().get("remote") or not (b / ".git").exists() or not shutil.which("git") or not deletable(b / ".git"):
+        return out
+    r = remote_git(b, "fetch", "--prune", "origin")
+    if r.returncode:
+        out["error"] = "받아 오지 못했다: " + _flat(r.stderr or r.stdout, 200)
+        state(b, {"remote_error": out["error"]})
+        return out
+    snapshot(b, "changeling: 원격과 맞추기 전")
+    me = branch_of(b)
+    for ref in git(b, "for-each-ref", "--format=%(refname:short)", f"refs/remotes/origin/{INBOUND_PREFIX}").stdout.split():
+        name = ref[len("origin/"):]
+        base = git(b, "merge-base", "HEAD", ref).stdout.strip()
+        rows = [ln.split("\t") for ln in git(b, "diff", "--name-status", "--no-renames", base or "HEAD", ref).stdout.splitlines() if ln]
+        bad = [path for st, path in rows if st not in ("A", "M") or not INBOUND_OK.match(path)]
+        if bad:
+            out["held"].append((name, "들이지 않는 경로: " + ", ".join(bad[:3])))
+            continue
+        new = [path for st, path in rows if not (b / path).exists()]
+        paths = [path for _, path in rows]
+        if paths and git(b, "checkout", ref, "--", *paths).returncode:
+            out["held"].append((name, "꺼내지 못했다"))
+            continue
+        errs = secret_errors(b)
+        if errs:  # 받은 것에 비밀값이 있으면 들이지 않는다. 꺼낸 파일을 색인과 폴더에서 되돌린다
+            git(b, "reset", "-q", "HEAD", "--", *paths)
+            git(b, "checkout", "HEAD", "--", *[x for x in paths if x not in new])
+            for x in new:
+                with contextlib.suppress(OSError):
+                    (b / x).unlink()
+            out["held"].append((name, "비밀값으로 보이는 문자열: " + errs[0][0]))
+            continue
+        before = out["corrections"]
+        for x in new:  # 클라우드에서 남긴 교정: 이 컴퓨터에서 남긴 것과 같이 교정 신호와 정리 대기에 올린다
+            m = re.match(r"sources/raw/sessions/(manual-[\w.-]+)\.md$", x)
+            if m:
+                text = (b / x).read_text(encoding="utf-8", errors="replace")
+                said = (re.search(r"### 사용자 [^\n]*\n(.*?)(?:\n### |\Z)", text, re.S) or [None, ""])[1]
+                with locked(b):
+                    append_line(b / ".changeling" / "signals.jsonl", {"ts": now(), "session_id": m.group(1), "kind": "correction",
+                                                                       "text": _flat(said, 300), "via": "cloud"})
+                    append_line(b / ".changeling" / "queue.jsonl", {"ts": now(), "session_id": m.group(1), "transcript_path": "",
+                                                                     "cwd": "cloud", "reason": "manual"})
+                out["corrections"] += 1
+        log(b, "remote", f"클라우드에서 받음 {name}: 파일 {len(paths)}개" + (f", 교정 {got}건" if (got := out["corrections"] - before) else ""))
+        git(b, "add", "-A")
+        if git(b, "diff", "--cached", "--quiet").returncode:
+            git(b, "commit", "-q", "-m", f"changeling: 클라우드에서 받은 것 ({name})")
+        remote_git(b, "push", "origin", "--delete", name)
+        out["took"].append(name)
+    up = f"origin/{me}"
+    if git(b, "rev-parse", "--verify", "-q", up).returncode == 0:
+        if git(b, "merge-base", "--is-ancestor", "HEAD", up).returncode == 0 and \
+                git(b, "rev-parse", "HEAD").stdout == git(b, "rev-parse", up).stdout:
+            pass
+        elif git(b, "merge-base", "--is-ancestor", up, "HEAD").returncode != 0:
+            # 다른 컴퓨터가 먼저 올렸다. 저절로 합치지 않는다(같은 페이지를 두 곳에서 고쳤을 수 있다)
+            out["error"] = f"원격의 {me}에 이 컴퓨터에 없는 커밋이 있다. `git -C {b} pull --rebase origin {me}`로 맞춘 뒤 다시 돌린다."
+    if not out["error"]:
+        r = remote_git(b, "push", "-q", "origin", f"HEAD:refs/heads/{me}")
+        out["pushed"] = r.returncode == 0
+        if r.returncode:
+            out["error"] = "올리지 못했다: " + _flat(r.stderr or r.stdout, 200)
+    state(b, {"remote_error": out["error"], "remote_held": [f"{n} ({why})" for n, why in out["held"]],
+              "remote_synced": now() if not out["error"] else state(b).get("remote_synced")})
+    if out["corrections"]:
+        write_view(b)
+    return out
+
+
+def remote_send(b, message=""):
+    """클라우드 세션에서 두뇌 클론에 남긴 것을 원격의 새 `changeling-in/` 브랜치로 보낸다. 지금 브랜치는 건드리지 않는다."""
+    if not (b / ".git").exists():
+        sys.exit("changeling: 두뇌가 git 저장소가 아닙니다.")
+    errs = secret_errors(b)
+    if errs:
+        for rel, msg in errs:
+            print(f"오류  {rel}: {msg}", file=sys.stderr)
+        sys.exit("changeling: 비밀값이 있어 보내지 않았습니다.")
+    git(b, "add", "-A")
+    changed = [ln.split("\t")[-1] for ln in git(b, "diff", "--cached", "--name-status", "--no-renames").stdout.splitlines() if ln]
+    if changed:
+        r = git(b, "commit", "-q", "-m", message or "changeling: 클라우드 세션에서 남긴 것")
+        if r.returncode:
+            sys.exit("changeling: git 커밋 실패: " + _flat(r.stderr or r.stdout, 300))
+    remote_git(b, "fetch", "-q", "origin")
+    me = branch_of(b)
+    if git(b, "rev-parse", "--verify", "-q", f"origin/{me}").returncode == 0 and \
+            not git(b, "rev-list", f"origin/{me}..HEAD").stdout.strip():
+        print("보낼 것이 없습니다.")
+        return None
+    name = INBOUND_PREFIX + dt.datetime.now().strftime("%Y%m%d-%H%M%S-") + hashlib.sha1(os.urandom(8)).hexdigest()[:6]
+    r = remote_git(b, "push", "-q", "origin", f"HEAD:refs/heads/{name}")
+    if r.returncode:
+        sys.exit("changeling: 보내지 못했습니다: " + _flat(r.stderr or r.stdout, 300))
+    held = [x for x in git(b, "diff", "--name-only", "--no-renames", f"origin/{me}", "HEAD").stdout.split() if not INBOUND_OK.match(x)] \
+        if git(b, "rev-parse", "--verify", "-q", f"origin/{me}").returncode == 0 else []
+    print(f"보냈습니다: {name}. 두뇌가 있는 컴퓨터의 다음 예약 실행이 받아 정리합니다.")
+    if held:
+        print("이 파일은 저절로 들어가지 않고 사용자가 검토합니다(inbox/ 와 교정 발췌본만 저절로 들어갑니다): " + ", ".join(held[:5]))
+    return name
+
+
+def cmd_remote(a):
+    """두뇌를 비공개 git 원격과 나눈다. set/off/status/sync 는 두뇌가 있는 컴퓨터에서, send 는 클라우드 세션에서 쓴다."""
+    b = need_brain()
+    if a.action == "send":
+        remote_send(b, a.message or "")
+        return
+    if cloud():
+        sys.exit("changeling: 클라우드 세션에서는 `changeling remote send` 만 씁니다. 받아 정리하는 일은 두뇌가 있는 컴퓨터가 합니다.")
+    if os.environ.get("CHANGELING_CHILD"):
+        sys.exit("changeling: 뒤에서 도는 세션은 원격 설정을 바꾸지 않습니다.")
+    if a.action == "set":
+        if not a.url:
+            sys.exit("changeling: 원격 주소를 주세요. 예: changeling remote set git@github.com:<회사>/<이름>-brain.git")
+        if not (b / ".git").exists():
+            sys.exit("changeling: 두뇌가 git 저장소가 아닙니다 (git init 필요).")
+        has = git(b, "remote", "get-url", "origin").returncode == 0
+        git(b, "remote", "set-url" if has else "add", "origin", a.url)
+        set_config(remote=a.url)
+        print(f"두뇌의 원격을 {a.url} 로 정했습니다.")
+        print("- 이 저장소는 비공개여야 하고, 회사 지식을 그 저장소에 두는 것이 회사 규정에 맞는지 먼저 확인합니다(GUIDE 17장).")
+        print("- 예약 실행이 돌 때마다 클라우드에서 보낸 것을 받아 들이고 이 두뇌를 올립니다. 지금 한 번 돌립니다.")
+        a.action = "sync"
+    if a.action == "off":
+        set_config(remote=None)
+        print("원격과 주고받기를 껐습니다. git 의 원격 설정과 원격 저장소는 그대로 둡니다.")
+        return
+    if a.action == "status":
+        st = state(b)
+        print(f"원격: {cfg().get('remote') or '(없음)'}")
+        print(f"마지막으로 맞춘 때: {st.get('remote_synced') or '(없음)'}")
+        if st.get("remote_error"):
+            print(f"문제: {st['remote_error']}")
+        for h in st.get("remote_held") or []:
+            print(f"들이지 않고 남겨 둔 브랜치: {h}")
+        return
+    if a.action == "sync":
+        if not cfg().get("remote"):
+            sys.exit("changeling: 원격이 없습니다. changeling remote set <주소>")
+        o = remote_sync(b)
+        print(f"받아 들인 브랜치 {len(o['took'])}개, 교정 {o['corrections']}건, 올림 {'됨' if o['pushed'] else '안 됨'}")
+        for n, why in o["held"]:
+            print(f"남겨 둔 브랜치: {n} ({why}). 보고 들일 것이면 `git -C {b} merge origin/{n}`")
+        if o["error"]:
+            print("문제: " + o["error"])
+
+
+def cloud_preface(b):
+    root = Path(__file__).resolve().parent.parent
+    return CLOUD_PREFACE.format(brain=b, script=Path(__file__).resolve(), skills=root / "skills")
+
+
+def cloud_shim(env_file):
+    """클라우드 세션에는 `changeling` 실행 파일이 PATH 에 없다(claude.ai 에 올리는 플러그인은 bin/ 을 가질 수 없다).
+    SessionStart 훅이 주는 CLAUDE_ENV_FILE 에 PATH 를 더해 그 세션의 Bash 에서 `changeling` 이 돌게 한다."""
+    if not env_file or shutil.which("changeling"):
+        return False
+    d = HOME / "bin"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "changeling"
+    f.write_text(f'#!/bin/sh\nexec python3 "{Path(__file__).resolve()}" "$@"\n', encoding="utf-8")
+    f.chmod(0o755)
+    with open(env_file, "a", encoding="utf-8") as fh:
+        fh.write(f'export PATH="{d}:$PATH"\n')
+    return True
 
 # ---------- 색인·현황 ----------
 
@@ -1975,7 +2256,10 @@ def headless(tp):
 
 
 def spawn(args):
-    """훅 제한 시간과 상관없이 끝까지 돌도록 떼어 낸 프로세스로 실행한다."""
+    """훅 제한 시간과 상관없이 끝까지 돌도록 떼어 낸 프로세스로 실행한다. 클라우드 세션에서는 띄우지 않는다:
+    세션이 끝나면 컨테이너가 사라지고, 정리는 두뇌가 있는 컴퓨터가 맡는다."""
+    if cloud():
+        return
     subprocess.Popen([sys.executable, str(Path(__file__).resolve())] + args, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -4146,6 +4430,9 @@ def cmd_tick(a):
         logf.write_text("", encoding="utf-8")
     write_atomic(HOME / "tick.json", json.dumps({"ts": now(), "pid": os.getpid()}))
     c = cfg()
+    if c.get("remote"):  # 클라우드 스레드가 보낸 것을 받아 정리 대기에 올리고, 이 두뇌를 원격에 올린다
+        with contextlib.suppress(Exception):
+            remote_sync(b, quiet=True)
     if claude_bin() and c.get("auto_dream", "auto") != "off":
         every = routine_state(b)
         for p in routines(b):
@@ -5141,6 +5428,9 @@ def cmd_team(a):
     print("모두에게 깔려면 관리자가 관리 설정에 넣는다: " + json.dumps({
         "extraKnownMarketplaces": {mp_name: {"source": {"source": "github", "repo": "<회사>/<팀 저장소>"}, "autoUpdate": True}},
         "enabledPlugins": {f"{plugin}@{mp_name}": True}}, ensure_ascii=False))
+    print("claude.ai 채팅·Cowork·클라우드 스레드까지 닿게 하려면(Team·Enterprise): 이 저장소를 비공개로 두고, 조직 소유자가 "
+          "조직 설정 > Plugins & skills 에서 Add > Sync from GitHub 로 더한 뒤 플러그인의 공개 범위(Installed by default 등)를 고른다. "
+          "로그인한 터미널에도 같이 내려온다(GUIDE 18.7).")
 
 
 FORGOTTEN = "[지움]"
@@ -5321,6 +5611,10 @@ def repo_lessons(b, cwd, ps=None):
 def session_start_text(b, data):
     script = Path(__file__).resolve()
     if not (b / "_schema.md").exists():
+        if os.environ.get("CLAUDE_CODE_REMOTE") == "true" and not CONFIG.exists():
+            # claude.ai 에 올린 플러그인은 두뇌를 쓰지 않는 저장소의 클라우드 세션에도 실린다. 거기서는 한 줄만 남긴다
+            return ("[changeling] 이 클라우드 세션에는 두뇌 저장소의 클론이 없어 changeling 이 쉰다. 사용자가 두뇌를 쓰고 싶다고 하면 "
+                    "두뇌가 있는 컴퓨터에서 `changeling project --cloud`로 프로젝트에 두뇌 저장소를 넣는 법을 본다고 알린다.")
         return (f"[changeling] 두뇌 폴더가 아직 없다({b}). 사용자가 원하면 /changeling:setup 으로 만든다. "
                 f"도구: python3 {script}")
     c, s, st = cfg(), summary(b), state(b)
@@ -5367,6 +5661,13 @@ def session_start_text(b, data):
         out.append("\n지난 자동 정리가 줄을 많이 지운 페이지: " + ", ".join(st["maintain_wiped"][:5])
                    + f". 이번 세션에서 한 번 `git -C {b} diff {str(st.get('maintain_wiped_rev'))[:12]} HEAD -- <파일>`로 지운 내용을 보고, "
                      "필요한 내용이 사라졌으면 되살린 뒤 사용자에게 한 줄로 알린다. 옮기거나 합친 것이면 그대로 둔다.")
+    if st.get("remote_held") and st.get("remote_held_told") != st["remote_held"]:
+        state(b, {"remote_held_told": st["remote_held"]})
+        out.append("\n클라우드 세션이 보냈지만 저절로 들이지 않은 브랜치(페이지·규칙을 고쳤거나 비밀값이 있다): " + "; ".join(st["remote_held"][:3])
+                   + f". 사용자에게 한 줄로 알리고, 원하면 `git -C {b} diff HEAD...origin/<브랜치>`로 함께 본다.")
+    if st.get("remote_error") and st.get("remote_error_told") != st["remote_error"]:
+        state(b, {"remote_error_told": st["remote_error"]})
+        out.append("\n두뇌 원격과 맞추지 못했다: " + _flat(st["remote_error"], 200) + ". 사용자에게 한 줄로 알린다.")
     if st.get("commit_blocked"):  # 커밋이 멈추면 되돌리기와 지운 줄 알림도 함께 멈춘다. 저절로 풀리지 않는 것만 여기 온다
         out.append("\n두뇌의 자동 커밋이 멈춰 있다. 비밀값으로 보이는 문자열이 있는 파일: " + ", ".join(st["commit_blocked"])
                    + ". 이번 세션에서 그 값을 지우고 이름만 남긴 뒤(받은 문서의 사본이면 사용자에게 한 줄로 알린다) `changeling commit -m \"비밀값 지움\"`을 돌린다.")
@@ -5504,6 +5805,11 @@ def run_hook(a):
     b = brain()
     ev = a.event
     if ev == "session-start":
+        if cloud():  # 클라우드 세션: 읽고 보내기만 한다. 설정, 사본, 뒤 실행은 두뇌가 있는 컴퓨터의 일이다
+            with contextlib.suppress(Exception):
+                cloud_shim(os.environ.get("CLAUDE_ENV_FILE"))
+            emit("SessionStart", cloud_preface(b) + "\n" + session_start_text(b, data))
+            return
         emit("SessionStart", session_start_text(b, data))
         if (b / "_schema.md").exists():
             state(b, {"last_hook": now()})  # 훅이 실제로 도는지 doctor가 확인하는 근거
@@ -5542,7 +5848,11 @@ def run_hook(a):
     if ev == "prompt-submit":
         prompt = nfc(data.get("prompt", "") or "")
         tips = []
-        if CORRECTION_RE.search(gist(prompt)):
+        if CORRECTION_RE.search(gist(prompt)) and cloud():
+            tips.append("[changeling] 사용자가 실수를 지적한 것으로 보인다. 맞다면 먼저 원인을 찾아 고치고, 끝내기 전에 "
+                        "`changeling correction \"<사용자 말 그대로>\" --context \"<하던 일>\"`으로 남긴 뒤 `changeling remote send`로 보낸다. "
+                        "두뇌가 있는 컴퓨터가 교훈과 시험 문제로 만든다. 지적이 아니면 무시한다.")
+        elif CORRECTION_RE.search(gist(prompt)):
             append_line(signals, {"ts": now(), "session_id": sid, "kind": "correction",
                                   "text": redact(_flat(prompt, 300), pii=True)})
             tips.append("[changeling] 사용자가 실수를 지적한 것으로 보인다. 맞다면 먼저 원인을 찾아 고치고, 끝내기 전에 "
@@ -5583,6 +5893,8 @@ def run_hook(a):
         if name:
             append_line(b / ".changeling" / "usage.jsonl", {"ts": now(), "session_id": sid, "skill": name})
     elif ev == "session-end":
+        if cloud():  # 컨테이너와 함께 사라지는 기록이다. 남길 것은 세션이 correction 과 remote send 로 보낸다
+            return
         tp = data.get("transcript_path")
         if not sid or not tp or (headless(tp) and not cfg().get("queue_headless")):
             return  # 스크립트·CI가 부른 세션에는 배울 지적이 없다. 올리면 정리만 자주 돈다
@@ -5790,6 +6102,11 @@ def main(argv=None):
     p = sub.add_parser("assets", help="이 컴퓨터의 Claude Code 에 이미 있는 지침·스킬·에이전트·명령 목록")
     p.add_argument("--show", metavar="경로", help="설정 폴더 안의 .md 파일 하나를 출력한다")
     p.set_defaults(fn=cmd_assets)
+    p = sub.add_parser("remote", help="두뇌를 비공개 git 원격과 나눈다: set <주소> | sync | status | off (두뇌가 있는 컴퓨터), send (클라우드 세션)")
+    p.add_argument("action", choices=["set", "sync", "status", "off", "send"])
+    p.add_argument("url", nargs="?")
+    p.add_argument("-m", "--message", default="")
+    p.set_defaults(fn=cmd_remote)
     sub.add_parser("context", help="세션 시작 글을 출력한다 (훅이 돌지 않는 곳: Claude 프로젝트, 다른 AI 도구)").set_defaults(fn=cmd_context)
     sub.add_parser("agents", help="다른 AI 도구의 AGENTS.md 에 넣을 글: 두뇌 안의 도구 사본으로 세션 시작 글을 읽게 한다").set_defaults(fn=cmd_agents)
     p = sub.add_parser("forget", help="한 사람이나 한 자료를 두뇌 전체에서 지운다(먼저 보여 주고 --apply 로 지운다)")
@@ -5802,6 +6119,8 @@ def main(argv=None):
     p.set_defaults(fn=cmd_upgrade)
     p = sub.add_parser("project", help="Claude 프로젝트에서 두뇌를 쓰는 법과 두뇌 안의 도구 사본")
     p.add_argument("--off", action="store_true", help="두뇌 안의 도구 사본을 지우고 다시 만들지 않는다")
+    p.add_argument("--cloud", action="store_true", help="클라우드 스레드용: 두뇌 원격 저장소를 프로젝트에 넣어 쓰는 법")
+    p.add_argument("--kit", default="", help="--cloud 에서 스레드가 키트를 받을 git 주소(기본: 이 키트의 원격)")
     p.set_defaults(fn=cmd_project)
     sub.add_parser("root", help="플러그인 폴더 경로").set_defaults(
         fn=lambda a: print(Path(__file__).resolve().parent.parent))

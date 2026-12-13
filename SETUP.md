@@ -212,6 +212,12 @@ MODEL=haiku ONLY="1 6" KEEP=1 sh tests/live_check.sh
 
 함께 설치하는 플러그인(ponytail 같은 것)을 같이 실은 채로도 도는지 보려면 `WITH_PLUGIN`에 그 플러그인 폴더를 준다. 그 플러그인의 훅이 쓰는 파일은 이 점검이 임시 폴더로 돌리지 못하므로, 상태 파일의 자리를 임시 폴더로 바꾼 복사본을 준다.
 
+키트가 실제로 일을 낫게 하는지는 아래로 잰다. 같은 일 네 개를 키트 없음, 같은 사실을 CLAUDE.md에 적은 경우, 빈 두뇌, 배운 두뇌에서 시키고 회사 사실을 맞혔는지, 교정받은 형식을 지켰는지, 턴과 토큰을 표로 낸다. 세션 16번을 열고 구독 사용량을 쓴다(GUIDE 19.9절).
+
+```
+python3 tests/value_check.py
+```
+
 ```
 WITH_PLUGIN=<플러그인 폴더> ONLY="1 2b 3 6" sh tests/live_check.sh
 ```
@@ -263,7 +269,7 @@ Claude 프로젝트의 스레드는 클라우드에서 돌고, 사용자 컴퓨�
 |---|---|
 | Remote Control (사용자 컴퓨터에서 Claude Code 가 돈다) | 이 컴퓨터에 설치된 그대로 돈다. 훅, 두뇌, 예약 실행 모두 같다. 두뇌가 프로젝트 폴더 밖에 있어도 설치 때 넣은 허용 규칙으로 읽고 쓴다. 실제 Remote Control 세션으로는 아직 확인하지 않았다. |
 | 폴더 접근 (클라우드의 Claude 가 연결한 폴더만 읽고 쓴다) | 훅이 돌지 않고 `~/.changeling`에도 닿지 않는다. 두뇌 폴더를 프로젝트에 연결하면, 두뇌 안의 도구 사본(`<두뇌>/.changeling/tool`)으로 도구와 스킬 절차를 쓴다. |
-| 클라우드만 (연결한 폴더 없음) | 두뇌에 닿지 않는다. |
+| 클라우드만 (연결한 폴더 없음) | 두뇌를 비공개 git 원격에 올려 두고 그 저장소를 프로젝트에 넣으면, 스레드가 클론을 두뇌로 읽고 남긴 것을 보낸다(아래 "클라우드 스레드"). |
 
 두뇌 안의 도구 사본은 설치 때 만들어지고, 세션을 열 때 키트가 바뀌었으면 새로 맞춰진다. git 에는 들어가지 않는다. 사본은 `~/.changeling`의 설정 없이도 자기가 놓인 두뇌를 찾는다. 프로젝트에 붙여 넣을 지침과 연결할 폴더는 아래 명령이 알려 준다.
 
@@ -277,4 +283,21 @@ python3 plugin/scripts/changeling.py project
 
 ```
 python3 plugin/scripts/changeling.py project --off
+```
+
+### 클라우드 스레드
+
+두뇌를 회사가 허락한 비공개 저장소에 올린다. 이 저장소에 회사 지식이 올라가므로 회사 규정에 맞는지 먼저 확인한다.
+
+```
+python3 plugin/scripts/changeling.py remote set git@github.com:<회사>/<이름>-brain.git
+python3 plugin/scripts/changeling.py project --cloud
+```
+
+`project --cloud`가 그다음 순서(프로젝트 설정에 저장소 넣기, 클라우드판 플러그인 올리기, 코드 저장소에 기준 넣기, 프로젝트 지침에 붙일 글, 프로젝트 메모리를 거둬 오는 예약 작업)를 알려 준다. 클라우드 스레드는 두뇌 클론에서 읽기만 하고, 회사 지식(`inbox/`)과 교정(`changeling correction`)을 `changeling remote send`로 보낸다. 이 컴퓨터의 예약 실행이 15분마다 그것을 받아 정리하고 두뇌를 올린다. 페이지나 규칙을 고쳐 보낸 것은 들이지 않고 남겨 두며 `remote status`와 다음 세션 시작 글이 알린다. 끄려면 `remote off`.
+
+claude.ai에 올릴 클라우드판 플러그인은 아래로 만든다. `claude.ai/customize/plugins`에서 Upload plugin으로 올리면 프로젝트의 클라우드 스레드에서도 훅이 돌아 세션 시작 글이 실린다. 이 컴퓨터에는 설치한 쪽이 이겨 두 번 돌지 않는다. 까닭은 GUIDE 18.8절에 있다.
+
+```
+python3 tools/cloud_plugin.py build
 ```
