@@ -180,6 +180,7 @@
 | `changeling questions`, `changeling webq add\|list` | 열린 질문 목록, 웹에서 찾을 질문 넘기기 |
 | `changeling exam last\|add\|run\|record\|seal` | 시험 기록, 문제 보태기, 지금 풀리고 채점하기 |
 | `changeling routine list\|candidates\|run\|used\|pause\|resume\|retire\|decline` | 되풀이되는 일 |
+| `changeling upgrade [--check]` | 두뇌를 이 판의 키트에 맞춘다: 손대지 않은 템플릿을 새 판으로, 없는 파일을 만든다(18.6절) |
 | `changeling routine export\|check\|record` | 되풀이되는 일을 Claude 데스크톱의 예약 작업으로 옮기기(11.1절) |
 | `changeling absorb start\|check <카드>` | 흡수 앞뒤 점검 |
 | `changeling survey`, `changeling assets`, `changeling memories` | 이 컴퓨터에 있던 문서, Claude Code의 지침·스킬·플러그인·훅·MCP(키트의 훅과 같은 이벤트에 거는 것은 `겹침`, 12.1절), 프로젝트별 자동 메모리 훑기 |
@@ -952,6 +953,21 @@ changeling correction "<사용자가 한 말 그대로>" --context "<하던 일>
 설치 스크립트는 키트를 `~/.changeling/kit`에 복사하고 그 사본을 마켓플레이스로 더한다. Claude Code는 폴더에서 더한 마켓플레이스의 플러그인을 캐시에 복사하지 않고 그 폴더에서 바로 읽는다(Claude Code 문서 "Plugin loading reference", 2026-12-13 확인). 예전처럼 저장소를 그대로 더하면 고치는 중인 파일이 다음 세션부터 모든 프로젝트의 세션과 15분마다 도는 예약 실행에 실리고, 브랜치를 바꾸면 설치도 함께 바뀐다. 사본을 두면 원본을 고쳐도 설치는 그대로이고, `install.sh`를 다시 돌릴 때 새 사본을 옆에 다 만든 뒤 바꿔 넣는다. 같은 이름으로 다시 더하면 Claude Code가 마켓플레이스의 자리만 바꾸고 설치된 플러그인은 새 자리에서 읽는다(임시 설정 폴더에서 확인). 버전 문자열은 이 경로에서 쓰이지 않는다.
 
 고치는 중인 것은 `./dev.sh`로 본다. `claude --plugin-dir`은 같은 이름의 설치된 플러그인을 그 세션에서만 대신한다(같은 문서). `dev.sh`는 여기에 임시 두뇌와 설정(`.dev/`)을 붙이고, 예약 실행의 자리도 임시로 돌려 실수로 켜도 운영체제에 올라가지 않게 한다.
+
+### 18.6 새 판을 받은 두뇌
+
+`changeling init`은 두뇌에 이미 있는 파일을 건드리지 않는다. 그래서 키트의 새 판이 템플릿(두뇌의 절차 글 `SKILL.md`, 폴더마다의 `README.md`, `_schema.md`)을 고쳐도, 이미 만든 두뇌에는 들어가지 않았다. 2026-12-13에 이 틈을 찾았을 때 이미 세 파일(`SKILL.md`, `lessons/README.md`, `routines/README.md`)이 그렇게 남아 있었다.
+
+```
+changeling upgrade --check   # 무엇을 바꿀지만 본다
+changeling upgrade           # 손대지 않은 템플릿을 새 판으로, 없는 파일을 만든다
+```
+
+- 바꾸는 것은 두뇌의 파일이 템플릿의 지난 판과 바이트까지 같을 때뿐이다. 지난 판의 지문은 `plugin/templates/brain.known.json`에 있고, `tools/template_history.py`가 git 기록에서 만든다(템플릿을 고쳤으면 커밋 전에 돌린다). 두뇌에서 고친 흔적이 있으면 그대로 두고 그 파일 이름을 알린다(`changeling doctor`에도 나온다). 쓰면서 채우는 파일(`profile.md`, `rules.md`, `log.md`, `evals/cases.md`, `insights/watchlist.md`, `skills/routes.md`)은 처음 그대로일 때만 바꾸고, 다른 것은 알리지 않는다.
+- 설치 스크립트를 다시 돌리면(`changeling init`) 이 일을 한다. 플러그인만 갱신된 때를 위해 세션 시작 훅도 템플릿이 바뀐 것을 알아채면 한 번 한다.
+- 두뇌의 구조 판(`BRAIN_SCHEMA`, 지금 1)과 마지막으로 맞춘 키트의 판을 두뇌의 상태 파일(`.changeling/state.json`, 컴퓨터마다)에 적는다. 더 새 판의 키트가 맞춘 두뇌(다른 컴퓨터에서 먼저 갱신하고 git으로 받은 경우, 두뇌 안의 낡은 도구 사본)면 아무것도 바꾸지 않고 설치를 갱신하라고 알린다. 폴더를 옮기는 것 같은 구조 변경이 생기면 판을 올리고 옮기는 함수를 `MIGRATIONS`에 더한다. 아직 그런 변경은 없다.
+- 플러그인 판은 0.2.0이다. 이 키트의 설치(폴더 마켓플레이스)는 판 문자열을 쓰지 않지만(18.5절), GitHub 마켓플레이스로 받는 사람은 판이 같으면 새 내용을 받지 못할 수 있어 바뀐 내용이 쌓이면 올린다. `changeling --version`과 `plugin.json`이 같은지는 테스트가 본다.
+- Claude Code가 플러그인마다 주는 보존 폴더(`CLAUDE_PLUGIN_DATA`)는 쓰지 않는다. 키트의 상태는 처음부터 플러그인 밖(`~/.changeling`, 두뇌)에 있어 플러그인을 갱신해도 지워지지 않고, 운영체제의 예약 실행과 두뇌 안의 도구 사본도 그 자리를 본다. 옮기면 얻는 것 없이 그 둘을 다시 맞춰야 한다.
 
 ## 19. 확인한 것과 확인하지 못한 것
 

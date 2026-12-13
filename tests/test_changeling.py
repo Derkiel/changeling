@@ -5,6 +5,7 @@
 import argparse
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
 import os
@@ -3618,3 +3619,78 @@ class DesktopRoutineTest(WithFakeClaude):
                             env=dict(self.env, CHANGELING_CHILD="1"))
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("runner:", self.read("routines/weekly-report-draft.md"))
+
+
+class UpgradeTest(Base):
+    """키트의 새 판이 두뇌의 템플릿(절차 글, 폴더 README, _schema.md)을 손대지 않은 것만 새 판으로 바꾼다."""
+
+    OLD = "# lessons\n\n옛 판의 설명이다.\n"
+
+    def known(self, **extra):
+        f = self.tmp / "known.json"
+        data = {"lessons/README.md": [hashlib.sha256(self.OLD.encode()).hexdigest()], **extra}
+        f.write_text(json.dumps(data), encoding="utf-8")
+        self.env["CHANGELING_TEMPLATE_KNOWN"] = str(f)
+
+    def tpl(self, rel):
+        return (CHANGELING.parent.parent / "templates" / "brain" / rel).read_text(encoding="utf-8")
+
+    def test_a_fresh_brain_is_up_to_date(self):
+        self.assertIn("두뇌가 키트", self.changeling("upgrade").stdout)
+
+    def test_untouched_old_template_is_replaced_and_edited_one_is_kept(self):
+        self.known(**{"process/README.md": ["0" * 64]})
+        (self.brain / "lessons" / "README.md").write_text(self.OLD, encoding="utf-8")
+        mine = self.tpl("process/README.md") + "\n- 우리 팀은 플레이북을 영어로도 쓴다\n"
+        (self.brain / "process" / "README.md").write_text(mine, encoding="utf-8")
+        (self.brain / "rules.md").write_text("## 규칙\n- 내 규칙\n", encoding="utf-8")
+        (self.brain / "routines" / "README.md").unlink()
+        out = self.changeling("upgrade", "--check").stdout
+        self.assertIn("새 판으로 바꿀 템플릿: lessons/README.md", out)
+        self.assertEqual(self.read("lessons/README.md"), self.OLD, "--check 는 바꾸지 않는다")
+        out = self.changeling("upgrade").stdout
+        self.assertIn("새 판으로 바꾼 템플릿: lessons/README.md", out)
+        self.assertIn("새로 만든 파일: routines/README.md", out)
+        self.assertIn("그대로 둔 파일: process/README.md", out)
+        self.assertNotIn("rules.md", out, "쓰면서 채우는 파일은 달라도 알리지 않는다")
+        self.assertEqual(self.read("lessons/README.md"), self.tpl("lessons/README.md"))
+        self.assertEqual(self.read("process/README.md"), mine, "고친 흔적이 있는 파일은 그대로 둔다")
+        self.assertEqual(self.read("rules.md"), "## 규칙\n- 내 규칙\n")
+        self.assertIn("[upgrade]", self.read("log.md"))
+        self.assertIn("템플릿을 고쳐 새 판을 받지 않은 파일 1개", self.changeling("doctor", ok=False).stdout)
+
+    def test_session_start_upgrades_once_the_kit_changed(self):
+        self.known()
+        (self.brain / "lessons" / "README.md").write_text(self.OLD, encoding="utf-8")
+        self.context("session-start", {"session_id": "s1", "source": "startup"})
+        self.assertEqual(self.read("lessons/README.md"), self.OLD, "init 뒤 판이 그대로면 세션 시작은 보지 않는다")
+        st = json.loads(self.read(".changeling/state.json"))
+        st["template_stamp"] = "old"
+        (self.brain / ".changeling" / "state.json").write_text(json.dumps(st), encoding="utf-8")
+        self.context("session-start", {"session_id": "s2", "source": "startup"})
+        self.assertEqual(self.read("lessons/README.md"), self.tpl("lessons/README.md"))
+
+    def test_a_brain_from_a_newer_kit_is_left_alone(self):
+        self.known()
+        (self.brain / "lessons" / "README.md").write_text(self.OLD, encoding="utf-8")
+        st = json.loads(self.read(".changeling/state.json"))
+        st["kit_version"] = "9.0.0"
+        (self.brain / ".changeling" / "state.json").write_text(json.dumps(st), encoding="utf-8")
+        self.assertIn("더 새 판의 키트(9.0.0)", self.changeling("upgrade").stdout)
+        self.assertEqual(self.read("lessons/README.md"), self.OLD)
+        self.assertIn("더 새 판 9.0.0", self.changeling("doctor", ok=False).stdout)
+
+    def test_background_sessions_only_check(self):
+        r = self.changeling("upgrade", ok=False, env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertNotEqual(r.returncode, 0)
+        self.changeling("upgrade", "--check", env=dict(self.env, CHANGELING_CHILD="1"))
+
+    def test_versions_and_known_list_agree(self):
+        root = CHANGELING.parent.parent
+        m = load(self.env)
+        self.assertEqual(json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"], m.VERSION)
+        known = json.loads((root / "templates" / "brain.known.json").read_text(encoding="utf-8"))
+        for rel, shas in known.items():
+            f = root / "templates" / "brain" / rel
+            if f.exists():
+                self.assertNotIn(hashlib.sha256(f.read_bytes()).hexdigest(), shas, f"{rel}: 지금 판이 지난 판 목록에 있다")

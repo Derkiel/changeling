@@ -22,4 +22,5 @@
 - 사용자의 실제 `~/.claude`, `~/.changeling`, 두뇌 폴더에서 시험하지 않는다. `CLAUDE_CONFIG_DIR`, `CHANGELING_HOME`, `CHANGELING_BRAIN`을 임시 폴더로 잡는다.
 - 운영체제의 예약 실행도 실제 것에 올리지 않는다. 테스트처럼 가짜 `launchctl`을 PATH 앞에 두고 `CHANGELING_LAUNCHD_DIR`을 임시 폴더로 잡는다.
 - `references/raw/`는 git에 넣지 않는다.
+- 두뇌 템플릿(`plugin/templates/brain/`)을 고쳤으면 커밋 전에 `python3 tools/template_history.py`를 돌린다. 이미 만든 두뇌가 손대지 않은 지난 판을 새 판으로 받게 하는 목록이다(`changeling upgrade`).
 - 확정 지문(`body_sha`)의 계산을 바꾸면 이미 확정된 페이지가 모두 "확정한 뒤 내용이 바뀐 페이지"로 나온다. 바꿀 때는 옛 계산으로 맞는 페이지를 바뀐 것으로 치지 않게 함께 고친다.
