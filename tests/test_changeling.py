@@ -3470,3 +3470,49 @@ class CorrectionTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepoLessonTest(Base):
+    """한 저장소에만 맞는 교훈은 두뇌의 rules.md 가 아니라 그 저장소 안에 제안한다. 뒤 세션은 저장소를 고치지 못하므로
+    그 저장소에서 사람이 있는 세션이 열리면 알린다(changeling:retro 3번)."""
+
+    def repo(self, name, remote):
+        d = self.tmp / name
+        d.mkdir()
+        subprocess.run(["git", "init", "-q", str(d)], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(d), "remote", "add", "origin", remote], check=True, env=self.env)
+        return d
+
+    def start(self, cwd):
+        return self.context("session-start", {"session_id": "s-repo", "source": "startup", "cwd": str(cwd)})
+
+    def test_a_repo_lesson_is_told_only_in_that_repo_until_proposed(self):
+        pay = self.repo("payments", "git@github.com:Acme/Payments.git")
+        other = self.repo("web", "https://github.com/acme/web.git")
+        p = self.new("lesson", "slow-marker", "--set", "repo=https://github.com/acme/payments")
+        self.new("lesson", "날짜형식")  # repo 가 없는 교훈은 어느 저장소에서도 이 줄에 나오지 않는다
+        out = self.start(pay)
+        self.assertIn("이 저장소에 넣을 후보 교훈", out)
+        self.assertIn(p.stem, out)
+        self.assertNotIn("날짜형식", out.split("이 저장소에 넣을 후보 교훈")[1].splitlines()[0])
+        self.assertNotIn("이 저장소에 넣을 후보 교훈", self.start(other))
+        self.assertNotIn("이 저장소에 넣을 후보 교훈", self.start(self.tmp))  # 저장소가 아닌 폴더
+        # 제안하고 나면(applied) 더 알리지 않는다
+        self.changeling("lesson", p.stem, "applied", "--note", "payments .claude/rules/testing.md에 제안")
+        self.assertNotIn("이 저장소에 넣을 후보 교훈", self.start(pay))
+
+    def test_repo_can_be_named_by_folder_or_owner_and_name(self):
+        pay = self.repo("payments", "ssh://git@github.com:22/acme/payments.git")
+        a = self.new("lesson", "by-folder", "--set", "repo=payments")
+        b = self.new("lesson", "by-owner", "--set", "repo=acme/payments")
+        c = self.new("lesson", "not-this", "--set", "repo=acme/payments-web")
+        out = self.start(pay)
+        self.assertIn(a.stem, out)
+        self.assertIn(b.stem, out)
+        self.assertNotIn(c.stem, out)
+
+    def test_norm_repo(self):
+        m = load(self.env)
+        for raw in ("git@github.com:Acme/Pay.git", "https://github.com/acme/pay/", "ssh://git@github.com:22/acme/pay.git",
+                    "https://user:tok@github.com/acme/pay.git", "github.com/acme/pay"):
+            self.assertEqual(m.norm_repo(raw), "github.com/acme/pay", raw)
