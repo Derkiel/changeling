@@ -5258,7 +5258,11 @@ def run_hook(a):
         # 기준을 모른 채 일했다(GUIDE 19.6의 확인하지 못한 것). 이 세션에 이미 실었던 기준만 다시 싣는다. 새로 고르지 않는다:
         # 서브에이전트 훅에는 맡긴 일의 글이 오지 않는다(공식 문서: agent_id, agent_type 뿐)
         had = set(told(b, sid)) if sid else set()
-        again = [x for x in reach_all(b) if f"{x[0].rel}#{x[1]}" in had] if had else []
+        every = reach_all(b) if had else []
+        again = [x for x in every if f"{x[0].rel}#{x[1]}" in had]
+        if had and any("#" in k for k in had):  # 넘긴 수를 남긴다. 0 이면 맡긴 세션의 ID 가 서브에이전트 훅에 오지 않은 것이다
+            append_line(b / ".changeling" / "signals.jsonl", {"ts": now(), "session_id": sid, "kind": "reach-sub",
+                                                              "agent": str(data.get("agent_type") or ""), "n": len(again)})
         if again:
             emit("SubagentStart", "[changeling] 이 일을 맡긴 세션이 지키는 회사 기준(확정된 프로세스가 나중에 보는 것이다. "
                  "맡은 일이 이 가운데 어느 일에 해당하면 결과가 그 기준을 채우게 한다. 해당하지 않으면 무시한다):\n"

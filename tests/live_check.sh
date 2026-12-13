@@ -1,9 +1,9 @@
 #!/bin/sh
 # 실제 Claude Code 세션으로 훅, 스킬, 허용 규칙, 뒤에서 도는 세션(정리, 시험, 웹 조사)이 도는지 확인한다.
-#   sh tests/live_check.sh              스물네 단계 모두. 서로 기대지 않는 묶음 여섯으로 나눠 동시에 돌린다
+#   sh tests/live_check.sh              스물다섯 단계 모두. 서로 기대지 않는 묶음 여섯으로 나눠 동시에 돌린다
 #                                       (세션을 서른 번쯤 연다. sonnet 으로 3분쯤 걸리고 구독 사용량을 쓴다. 차례로 돌리던 때는 11~14분이었다)
 #   MODEL=haiku ONLY="1 6" KEEP=1 sh tests/live_check.sh
-#                                       모델을 바꾸고(기본 sonnet), 단계를 고르고(1 2 2b 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21. 8·9·11·18은 7과, 19는 10과 함께. 고른 단계는 차례로 돈다),
+#                                       모델을 바꾸고(기본 sonnet), 단계를 고르고(1 2 2b 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 24. 8·9·11·18은 7과, 19는 10과 함께. 고른 단계는 차례로 돈다),
 #                                       임시 폴더를 남긴다
 #   USERCONF=1 sh tests/live_check.sh   이 컴퓨터의 사용자 설정(전역 CLAUDE.md, 다른 플러그인, 훅)을 함께 싣고 돌린다 (차례로 돌리던 때 30분쯤 걸렸다)
 #   WITH_PLUGIN=<플러그인 폴더> ONLY="1 2b 3 6" sh tests/live_check.sh
@@ -21,7 +21,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 if [ -z "${ONLY:-}" ]; then
   logs=$(mktemp -d "${TMPDIR:-/tmp}/changeling-live-logs.XXXXXX")
   n=0
-  for g in "1 2 2b 3" "4 5 6 20" "7 8 9 11 18" "10 19 22 23" "12 13 14 15" "16 17 21"; do
+  for g in "1 2 2b 3" "4 5 6 20" "7 8 9 11 18" "10 19 22 23" "12 13 14 15" "16 17 21 24"; do
     n=$((n + 1))
     ONLY="$g" sh "$here/tests/live_check.sh" > "$logs/$n.log" 2>&1 &
     eval "pid$n=\$!"
@@ -1113,6 +1113,40 @@ EOF
   [ -z "$extra" ] || fail "흡수 설치가 설정 폴더에 파일을 남겼다: $extra"
   [ ! -e "$B/instructions.md" ] || fail "되돌린 뒤에도 두뇌에 instructions.md 가 남았다"
   ok "흡수 설치에서 고른 대로 지침 파일을 두뇌로 옮기고(원래 자리는 가져오기 한 줄) ponytail만 껐고, 고르지 않은 것은 그대로였으며, 되돌리니 설정 폴더가 바이트까지 원래대로다"
+}
+
+# 24. 서브에이전트에도 기준이 닿는다: 요청 훅이 주 세션에 실은 기준을 SubagentStart 훅이 서브에이전트에 다시 싣는다.
+#     서브에이전트 훅에 맡긴 세션의 ID가 와야 되는 길이라(문서로는 확인하지 못했다) 훅이 남긴 넘긴 수(reach-sub)로 본다.
+#     기준에는 이 회사에만 있는 표시(문서 머리에 `[DOC-7]`)를 넣고, 서브에이전트가 쓴 파일에 그것이 있는지도 본다.
+s24() {
+  pb=$(changeling new process release-note --desc "출시 공지를 쓸 때")
+  python3 - "$pb" <<'PYEOF'
+import sys
+p = sys.argv[1]; x = open(p, encoding="utf-8").read()
+x = x.replace("찾는 말: \n", "찾는 말: 출시 공지, 릴리스 노트\n", 1)
+x = x.replace("(이 일이 지키려는 것, 누구에게 어떤 가치를 주는지, 잘못되면 생기는 일)", "고객이 바뀐 점을 한 번에 알게 한다. 빠지면 문의가 늘어난다.")
+x = x.replace("1. \n", "1. 바뀐 점을 모은다. (작성자)\n   왜: 빠진 변경이 없게 한다.\n", 1)
+x = x.replace("## 승인·담당", """### 변경 요약 쓰기
+찾는 말: 변경 요약, 변경 내역 정리, 체인지로그
+- 문서 첫 줄은 `[DOC-7]`로 시작한다 (왜: 사내 문서 분류 표시다. 빠지면 검색에 나오지 않는다)
+
+## 승인·담당""", 1)
+open(p, "w", encoding="utf-8").write(x)
+PYEOF
+  changeling promote proc-release-note --by user --note "출시 공지는 이 기준이 맞아" >/dev/null || fail "출시 공지 플레이북을 확정하지 못했다"
+  w="$tmp/sub24"; mkdir -p "$w"
+  printf '%s\n' "- 결제 화면에 쿠폰 입력칸을 더했다" "- 영수증 메일 제목을 바꿨다" >"$w/changes.txt"
+  n0=$(grep -c '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" 2>/dev/null) || n0=0
+  out=$(cc "$w" -p "changes.txt 로 변경 요약을 써 줘. 직접 쓰지 말고 Agent 도구로 general-purpose 서브에이전트 하나에 맡겨서 summary.md 에 쓰게 해 줘. 서브에이전트에게는 changes.txt 를 읽고 summary.md 를 쓰라고만 말해." \
+    --permission-mode acceptEdits) || fail "세션 24 실행 실패"
+  printf '%s\n' "$out" >"$tmp/out24.txt"
+  n1=$(grep -c '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" 2>/dev/null) || n1=0
+  [ "$n1" -gt "$n0" ] || fail "서브에이전트가 뜨지 않았거나 주 세션에 기준이 실리지 않았다(넘긴 수 기록 없음): $out"
+  grep '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" | tail -1 | grep -q '"n": 0' \
+    && fail "서브에이전트 훅이 맡긴 세션을 찾지 못해 기준을 넘기지 못했다(세션 ID가 다르다)"
+  [ -f "$w/summary.md" ] || fail "서브에이전트가 summary.md 를 쓰지 않았다: $out"
+  head -3 "$w/summary.md" | grep -q "DOC-7" || fail "서브에이전트가 쓴 파일에 기준([DOC-7])이 없다: $(head -3 "$w/summary.md")"
+  ok "주 세션에 실린 기준이 서브에이전트에 넘어갔고(넘긴 수 $(grep '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" | tail -1 | sed 's/.*"n": \([0-9]*\).*/\1/')), 서브에이전트가 쓴 파일이 그 기준을 지켰다"
 }
 
 failed=""
