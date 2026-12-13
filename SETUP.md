@@ -134,7 +134,7 @@ Claude Code를 쓰지 않는 환경에서는 두뇌만 만든다.
 sh install.sh --mode brain-only
 ```
 
-그다음 쓰는 AI 도구의 지침 파일(AGENTS.md 등)에 "먼저 `~/changeling-brain/SKILL.md`를 읽는다" 한 줄을 넣는다. 이 방식은 Claude Code 밖에서 시험하지 않았다.
+그다음 `python3 plugin/scripts/changeling.py agents`가 내는 글을 쓰는 AI 도구의 지침 파일(AGENTS.md 등)에 넣는다. 두뇌 안의 도구 사본으로 세션 시작 글을 읽게 하는 글이다(GUIDE 18.1절). 이 방식은 Claude Code 밖에서 시험하지 않았다.
 
 ## 6. 훅이 막힌 회사 (사용자에게 묻기)
 

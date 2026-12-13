@@ -665,6 +665,25 @@ PROJECT_PREFACE = """[changeling] 지금 두뇌 안의 도구 사본으로 돌�
 """
 
 
+AGENTS_GUIDE = """## changeling 두뇌
+이 컴퓨터의 changeling 두뇌({brain})에 회사 지식, 플레이북, 교훈이 있다.
+- 일을 시작하기 전에 `python3 "{script}" context`를 돌리고, 나온 글을 세션 시작 지침으로 따른다.
+- 그 글의 `changeling <명령>`은 `python3 "{script}" <명령>`으로 돌린다. `changeling:<이름>` 절차는 `{skills}/<이름>/SKILL.md`를 읽어 따른다.
+- 사용자가 실수를 지적하면 고친 뒤 `python3 "{script}" correction "<사용자 말 그대로>" --context "<하던 일>"`로 남긴다."""
+
+
+def cmd_agents(a):
+    """다른 AI 도구(Codex, Cursor 같은 AGENTS.md 를 읽는 도구)와 플러그인 없는 Claude Code 에서 두뇌를 쓰게 하는 AGENTS.md 글.
+    두뇌 안의 도구 사본을 가리켜 설치 폴더가 없는 곳에서도 돈다."""
+    b = need_brain()
+    if not tool_brain():
+        if cfg().get("brain_tool") is False:
+            sys.exit("changeling: 두뇌 안의 도구 사본을 꺼 두었습니다(changeling project 로 다시 켭니다).")
+        install_tool(b)
+    root = b / ".changeling" / "tool"
+    print(AGENTS_GUIDE.format(brain=b, script=root / "scripts" / "changeling.py", skills=root / "skills"))
+
+
 def cmd_context(a):
     """세션 시작 훅이 싣는 글을 출력한다. 훅이 돌지 않는 곳에서 세션을 시작할 때 이것을 읽게 한다."""
     b = need_brain()
@@ -3009,6 +3028,29 @@ def told(b, sid):
         return []
 
 
+def evaluator_checks(b, sid, had=None):
+    """이 세션이 쓰거나(스킬 사용 기록) 알림으로 받은 확정 플레이북의 '끝내기 전 점검'. 평가자에게 싣는 글이다."""
+    had = set(told(b, sid)) if had is None else had
+    used = {str(x.get("skill") or "").split(":")[-1] for x in read_jsonl(b / ".changeling" / "usage.jsonl")
+            if x.get("session_id") == sid}
+    out, size = [], 0
+    for p in pages(b):
+        if p.kind != "process" or p.status != "confirmed" or not (p.slug in used or p.rel in had
+                                                                  or any(k.startswith(p.rel + "#") for k in had)):
+            continue
+        items = [ln.strip() for ln in (section(p.body, "끝내기 전 점검") or "").splitlines()
+                 if ln.strip().startswith(("- [", "-")) and len(ln.strip()) > 6]
+        if not items:
+            continue
+        block = f"{p.slug} ({p.path})\n" + "\n".join(items)
+        if size + len(block) > LIMITS["reach_chars"]:
+            out.append(f"…(더 있음: {p.path} 의 '끝내기 전 점검')")
+            break
+        out.append(block)
+        size += len(block)
+    return "\n\n".join(out)
+
+
 def unseen(b, sid, keys, pick=None):
     """이 세션에 아직 알리지 않은 것만 골라 알린 것으로 적는다. pick 은 그 가운데 이번에 알릴 것을 추린다."""
     f = b / ".changeling" / "recall.json"
@@ -5263,10 +5305,20 @@ def run_hook(a):
         if had and any("#" in k for k in had):  # 넘긴 수를 남긴다. 0 이면 맡긴 세션의 ID 가 서브에이전트 훅에 오지 않은 것이다
             append_line(b / ".changeling" / "signals.jsonl", {"ts": now(), "session_id": sid, "kind": "reach-sub",
                                                               "agent": str(data.get("agent_type") or ""), "n": len(again)})
+        parts = []
         if again:
-            emit("SubagentStart", "[changeling] 이 일을 맡긴 세션이 지키는 회사 기준(확정된 프로세스가 나중에 보는 것이다. "
-                 "맡은 일이 이 가운데 어느 일에 해당하면 결과가 그 기준을 채우게 한다. 해당하지 않으면 무시한다):\n"
-                 + reach_text(again, LIMITS["reach_chars"]))
+            parts.append("[changeling] 이 일을 맡긴 세션이 지키는 회사 기준(확정된 프로세스가 나중에 보는 것이다. "
+                         "맡은 일이 이 가운데 어느 일에 해당하면 결과가 그 기준을 채우게 한다. 해당하지 않으면 무시한다):\n"
+                         + reach_text(again, LIMITS["reach_chars"]))
+        if str(data.get("agent_type") or "").split(":")[-1] == "evaluator" and sid:
+            # 평가자는 작업 파일과 결과물만 받는다. 그 일에 쓴 확정 플레이북의 '끝내기 전 점검'을 처음부터 기준으로 들고 뜨게 한다.
+            # 서브에이전트의 skills 필드는 정적이라 사람마다 다른 플레이북을 적을 수 없어 훅으로 싣는다(GUIDE 9장)
+            checks = evaluator_checks(b, sid, had)
+            if checks:
+                parts.append("[changeling] 이 세션이 쓴 확정 플레이북의 '끝내기 전 점검'이다. 결과물이 그 일의 것이면 완료 기준과 함께 "
+                             "이 항목도 하나씩 판정한다:\n" + checks)
+        if parts:
+            emit("SubagentStart", "\n\n".join(parts))
     elif ev == "post-skill":
         name = (data.get("tool_input") or {}).get("skill")
         if name:
@@ -5469,6 +5521,7 @@ def main(argv=None):
     p.add_argument("--show", metavar="경로", help="설정 폴더 안의 .md 파일 하나를 출력한다")
     p.set_defaults(fn=cmd_assets)
     sub.add_parser("context", help="세션 시작 글을 출력한다 (훅이 돌지 않는 곳: Claude 프로젝트, 다른 AI 도구)").set_defaults(fn=cmd_context)
+    sub.add_parser("agents", help="다른 AI 도구의 AGENTS.md 에 넣을 글: 두뇌 안의 도구 사본으로 세션 시작 글을 읽게 한다").set_defaults(fn=cmd_agents)
     p = sub.add_parser("upgrade", help="두뇌를 이 판의 키트에 맞춘다: 손대지 않은 템플릿을 새 판으로, 없는 파일을 만든다")
     p.add_argument("--check", action="store_true", help="바꾸지 않고 무엇을 바꿀지만 본다")
     p.set_defaults(fn=cmd_upgrade)

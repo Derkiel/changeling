@@ -1837,6 +1837,22 @@ class ReachTest(Base):
                          [("s1", "general-purpose", 1), ("s1", "Explore", 1)],
                          "넘긴 수를 남긴다(실제 세션 점검이 서브에이전트 훅에 맡긴 세션의 ID가 오는지 이것으로 본다)")
 
+    def test_the_evaluator_gets_the_final_checks_of_playbooks_the_session_used(self):
+        """평가자(changeling:evaluator)는 이 세션이 쓴 확정 플레이북의 '끝내기 전 점검'을 들고 뜬다. 다른 서브에이전트는 받지 않는다."""
+        self.book(confirm=False)
+        self.edit(self.BOOK, "- [ ] \n", "- [ ] 끄는 플래그 이름을 리뷰 문서에 적었다\n")
+        self.changeling("promote", "proc-launch-review", "--by", "user", "--note", "런치 리뷰는 이 기준이 맞아")
+        ev = {"session_id": "s1", "agent_id": "a1", "agent_type": "changeling:evaluator"}
+        self.assertEqual(self.context("subagent-start", ev), "", "쓴 플레이북이 없으면 싣지 않는다")
+        self.hook("post-skill", {"session_id": "s1", "tool_input": {"skill": "proc-launch-review"}})
+        ctx = self.context("subagent-start", ev)
+        self.assertIn("이 세션이 쓴 확정 플레이북의 '끝내기 전 점검'", ctx)
+        self.assertIn("- [ ] 끄는 플래그 이름을 리뷰 문서에 적었다", ctx)
+        self.assertEqual(self.context("subagent-start", dict(ev, agent_type="Explore")), "", "평가자가 아니면 싣지 않는다")
+        self.assertEqual(self.context("subagent-start", dict(ev, session_id="s2")), "", "다른 세션이 쓴 플레이북은 싣지 않는다")
+        self.ask("s3", "런치 리뷰 해 줘")  # 알림으로 받은 플레이북도 그 세션이 쓴 것으로 본다
+        self.assertIn("끄는 플래그 이름", self.context("subagent-start", dict(ev, session_id="s3")))
+
     def test_a_review_request_after_a_pasted_diff_gets_the_criteria(self):
         """디프를 붙여 넣고 끝에 리뷰를 시켜도 그 일의 기준이 실린다. 요청의 앞 400자만 보던 때는 싣지 못했다."""
         self.book()
@@ -3370,6 +3386,17 @@ class ProjectTest(Base):
             self.assertTrue(m.install_tool(self.brain))
         self.assertFalse(marker.exists(), "키트가 바뀌었는데 사본을 새로 맞추지 않았다")
         self.assertEqual((self.tool() / ".stamp").read_text(encoding="utf-8"), stamp)
+
+    def test_agents_md_text_runs_through_the_tool_copy(self):
+        out = self.changeling("agents").stdout
+        script = self.tool() / "scripts" / "changeling.py"
+        self.assertIn(f'python3 "{script}" context', out)
+        self.assertIn(f"{self.tool() / 'skills'}/<이름>/SKILL.md", out)
+        env = dict(self.env, CHANGELING_HOME=str(self.tmp / "elsewhere"))  # 다른 도구에는 키트의 설정이 없을 수 있다
+        env.pop("CHANGELING_BRAIN")
+        r = subprocess.run([sys.executable, str(script), "context"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("두뇌 안의 도구 사본으로 돌고 있다", r.stdout)
 
     def test_the_copy_finds_its_brain_without_config_or_env(self):
         env = dict(self.env, CHANGELING_HOME=str(self.tmp / "elsewhere"))  # ~/.changeling 이 없는 곳(프로젝트의 기기 셸)
