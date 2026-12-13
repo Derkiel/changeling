@@ -69,6 +69,7 @@
 - [research/2026-12-13-engineering/01_engineering_scenarios.md](research/2026-12-13-engineering/01_engineering_scenarios.md): 엔지니어링 업무 상황별 점검 기록 (2026-12-13)
 - [research/2026-12-13-limits/01_limits_audit.md](research/2026-12-13-limits/01_limits_audit.md): 항상 실리는 글과 키트의 한도 검수 (2026-12-13)
 - [research/2026-12-13-parallel/01_parallel_work_measured.md](research/2026-12-13-parallel/01_parallel_work_measured.md): 서로 기다릴 필요가 없는 일을 세션이 함께 하는지 잰 기록 (2026-12-13)
+- [research/2026-12-13-projects/01_claude_projects_fit.md](research/2026-12-13-projects/01_claude_projects_fit.md): Claude Projects와 changeling이 겹치는 곳 (2026-12-13)
 - [research/2026-12-13-reach/01_reach_measured.md](research/2026-12-13-reach/01_reach_measured.md): 배운 프로세스의 기준이 다른 일에 닿는지 잰 기록 (2026-12-13)
 - [research/2026-12-13-verify/01_card_claims.md](research/2026-12-13-verify/01_card_claims.md): 카드 다섯 장의 미검증 주장 조사 (2026-12-13)
 - [research/2026-12-13-verify/02_unsourced_cards.md](research/2026-12-13-verify/02_unsourced_cards.md): 출처 없는 카드 세 장 재조사

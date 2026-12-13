@@ -3391,6 +3391,67 @@ class ProjectTest(Base):
         self.changeling("commit", "-m", "지울 수 있는 곳에서는 커밋한다")
         self.assertFalse((self.brain / ".git" / "changeling-probe").exists(), "시험 파일이 남았다")
 
+class CorrectionTest(Base):
+    """훅이 없는 곳(Claude Projects의 폴더 접근·클라우드 스레드)에서 받은 교정을 `changeling correction`으로 남긴다."""
+
+    SAID = "보고서 날짜는 항상 YYYY-MM-DD로 쓰라고 했잖아"
+
+    def test_correction_becomes_an_excerpt_a_signal_and_due_work(self):
+        out = self.changeling("correction", self.SAID, "--context", "주간 보고 초안", "--fixed", "날짜 형식을 바꿨다",
+                              "--where", "Claude 프로젝트 결제팀").stdout
+        d = self.brain / "sources" / "raw" / "sessions"
+        [f] = list(d.glob("manual-*.md"))
+        self.assertIn(str(f), out)
+        text = f.read_text(encoding="utf-8")
+        self.assertIn("### 사용자", text)
+        self.assertIn(self.SAID, text)
+        self.assertIn("하던 일: 주간 보고 초안", text)
+        self.assertIn("고친 것: 날짜 형식을 바꿨다", text)
+        self.assertIn("- 폴더: Claude 프로젝트 결제팀", text)
+        self.assertIn("출처: 훅 없이 남긴 교정", text)
+        sig = [json.loads(x) for x in self.read(".changeling/signals.jsonl").splitlines()]
+        self.assertEqual([(x["kind"], x["session_id"], x["via"]) for x in sig], [("correction", f.stem, "manual")])
+        q = [json.loads(x) for x in self.read(".changeling/queue.jsonl").splitlines()]
+        self.assertEqual([(x["session_id"], x["reason"], x["transcript_path"]) for x in q], [(f.stem, "manual", "")])
+        # 교정이 든 대기는 세 개가 쌓이기를 기다리지 않고 다음 정리에서 배운다
+        self.assertIn("정리 대기 세션 1개", self.changeling("maintain", "--why").stdout)
+        self.assertIn("훅 없이 남긴 교정", self.changeling("queue", "list").stdout)
+
+    def test_the_words_count_as_the_users_for_promote(self):
+        self.changeling("correction", self.SAID)
+        self.new("domain", "보고서형식")
+        r = self.changeling("promote", "보고서형식", "--by", "user", "--note", self.SAID,
+                            env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertIn("confirmed", self.read("domain/보고서형식.md"))
+        self.assertEqual(r.returncode, 0)
+
+    def test_background_sessions_cannot_write_user_words(self):
+        r = self.changeling("correction", self.SAID, ok=False, env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("사람이 있는 세션", r.stderr)
+        self.assertFalse((self.brain / ".changeling" / "queue.jsonl").exists())
+
+    def test_too_short_or_secret(self):
+        r = self.changeling("correction", "틀림", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.changeling("correction", "키는 sk-ant-api03-" + "a" * 40 + " 이거 쓰지 말라고 했잖아, 메일은 kim@example.com")
+        [f] = list((self.brain / "sources" / "raw" / "sessions").glob("manual-*.md"))
+        text = f.read_text(encoding="utf-8")
+        self.assertNotIn("sk-ant-api03-", text)
+        self.assertNotIn("kim@example.com", text)
+        self.assertIn("[REDACTED]", text)
+
+    def test_a_queue_line_without_transcript_is_not_read_as_the_current_folder(self):
+        # 빈 transcript_path 를 Path 로 만들면 '.'(있는 폴더)이 된다. 발췌본을 그 폴더로 덮어쓰거나 죽으면 안 된다
+        self.changeling("correction", self.SAID)
+        [f] = list((self.brain / "sources" / "raw" / "sessions").glob("manual-*.md"))
+        before = f.read_text(encoding="utf-8")
+        self.changeling("queue", "digest", f.stem)
+        self.changeling("queue", "digest")
+        self.assertEqual(f.read_text(encoding="utf-8"), before)
+        self.changeling("queue", "done", f.stem, "--note", "교훈 1건")
+        self.assertFalse(self.read(".changeling/queue.jsonl").strip())
+
 
 if __name__ == "__main__":
     unittest.main()

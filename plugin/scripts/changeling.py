@@ -550,12 +550,14 @@ PROJECT_GUIDE = """이 프로젝트는 changeling 두뇌를 쓴다. 두뇌는 �
   python3 "$HOME/mnt/{name}/.changeling/tool/scripts/changeling.py" context
 - 그 글의 `changeling <명령>`은 `python3 "$HOME/mnt/{name}/.changeling/tool/scripts/changeling.py" <명령>`으로 돌린다.
 - `changeling:<이름>` 절차는 `$HOME/mnt/{name}/.changeling/tool/skills/<이름>/SKILL.md`를 읽어 따른다.
-- 이 환경에서는 두뇌를 git 커밋하지 않는다(파일을 지울 수 없어 git 잠금 파일이 남는다). 고친 내용은 사용자 컴퓨터의 다음 정리가 커밋한다."""
+- 이 환경에서는 두뇌를 git 커밋하지 않는다(파일을 지울 수 없어 git 잠금 파일이 남는다). 고친 내용은 사용자 컴퓨터의 다음 정리가 커밋한다.
+- 회사 지식, 플레이북, 교훈은 두뇌가 원본이다. 프로젝트 메모리에는 이 프로젝트의 진행과 결정만 적고, 회사 전반에 쓰일 것(용어, 규정, 다른 팀의 방식)은 두뇌의 inbox/에 파일로 넣는다.
+- 사용자가 실수를 지적하면 고친 뒤 `changeling correction "<사용자 말 그대로>" --context "<하던 일>" --where "<프로젝트 이름>"`으로 남긴다. 두뇌 폴더가 보이지 않는 스레드는 프로젝트 메모리의 changeling-inbox.md에 그 말을 그대로 적어 두고, 두뇌가 보이는 스레드가 이 명령으로 옮긴 뒤 그 줄을 지운다."""
 
 PROJECT_PREFACE = """[changeling] 지금 두뇌 안의 도구 사본으로 돌고 있다(훅이 없는 곳: Claude 프로젝트의 폴더 접근, 다른 AI 도구).
 - 아래 글의 `changeling <명령>`은 `python3 {script} <명령>`으로 돌린다.
 - `changeling:<이름>` 절차는 Skill 도구로 부를 수 없다. `{skills}/<이름>/SKILL.md`를 읽어 그대로 따른다. 서브에이전트 절차는 `{agents}/<이름>.md`에 있다.
-- 세션이 끝날 때의 자동 정리와 사용자 지적 감지는 돌지 않는다. 사용자가 고쳐 준 것은 changeling:retro 절차로 직접 남긴다.
+- 세션이 끝날 때의 자동 정리와 사용자 지적 감지는 돌지 않는다. 사용자가 고쳐 준 것은 고친 뒤 `changeling correction "<사용자 말 그대로>" --context "<하던 일>"`로 남긴다. 사용자 컴퓨터의 다음 정리가 교훈과 시험 문제로 만든다.
 - 파일을 지울 수 없는 곳이면 git 커밋은 건너뛴다(`changeling commit`이 알려 준다). 사용자 컴퓨터의 다음 정리가 커밋한다.
 """
 
@@ -1748,6 +1750,13 @@ def digest_path(b, e):
     return b / "sources" / "raw" / "sessions" / f"{e.get('session_id')}.md"
 
 
+def transcript_of(e):
+    """대기 줄의 세션 기록 파일. 없거나 지워졌으면 None. 훅 없이 남긴 교정(`changeling correction`)에는 기록이 없다.
+    빈 문자열을 그대로 Path 로 만들면 지금 폴더('.')가 되어 '있는 기록'으로 읽힌다."""
+    t = e.get("transcript_path") or ""
+    return Path(t) if t and Path(t).is_file() else None
+
+
 def recent_sessions(b, days=4, skip=None, words=""):
     """최근 세션 발췌본: [(시작, 끝, 폴더, 첫 요청, 경로)], 최근 것부터. 어제 한 일(스크럼, 싱크업), 장애 타임라인(포스트모템),
     하던 일은 이 기록에 있는데, 발췌본은 검색 대상이 아니어서 세션이 그런 세션이 있었는지조차 몰랐다(2026-12-13 실제 세션:
@@ -1825,11 +1834,12 @@ def cmd_queue(a):
     if a.action == "list":
         facts = routing(b)
         for e in q:
-            tp = Path(e.get("transcript_path", ""))
-            kb = tp.stat().st_size // 1024 if tp.exists() else -1
+            tp = transcript_of(e)
+            kb = tp.stat().st_size // 1024 if tp else -1
             dg = digest_path(b, e)
             miss = unsuggested(b, e.get("session_id"), facts)  # 작은 세션이어도 이것은 배울 거리다
-            note = ("발췌본 있음" if dg.exists() else "발췌본 없음") + ("" if kb >= 0 else ", 원본 삭제됨") \
+            note = ("발췌본 있음" if dg.exists() else "발췌본 없음") \
+                + ("" if tp else ", 훅 없이 남긴 교정" if e.get("reason") == "manual" else ", 원본 삭제됨") \
                 + (", 작음: 건너뛰어도 됨" if 0 <= kb < 20 and not miss else "") \
                 + (f", 제안 없이 쓴 스킬: {', '.join(miss)}" if miss else "")
             print(f"{e.get('session_id')}\t{e.get('ts', '')[:16]}\t{kb}KB\t{e.get('cwd', '')}\t{note}")
@@ -1857,8 +1867,8 @@ def cmd_queue(a):
     if a.action == "digest":
         # Claude Code는 세션 기록을 일정 기간 뒤 지운다. 원본 근거를 남기려면 두뇌 쪽에 발췌본을 둬야 한다.
         for e in q:
-            tp, dst = Path(e.get("transcript_path", "")), digest_path(b, e)
-            if (a.session_id and e.get("session_id") != a.session_id) or not tp.exists():
+            tp, dst = transcript_of(e), digest_path(b, e)
+            if (a.session_id and e.get("session_id") != a.session_id) or not tp:
                 continue
             if not a.session_id and dst.exists() and dst.stat().st_mtime >= tp.stat().st_mtime:
                 continue
@@ -1881,6 +1891,43 @@ def cmd_queue(a):
     if not rest:
         state(b, {"last_dream": today()})
     print(f"{a.session_id}: {a.action} (남은 대기 {len(rest)}개)")
+
+
+def cmd_correction(a):
+    """훅이 돌지 않는 곳에서 받은 교정을 남긴다. Claude Projects의 클라우드 스레드와 폴더 접근 스레드는 이 컴퓨터의 Claude Code를
+    거치지 않아 UserPromptSubmit·SessionEnd 훅이 없고, 대화 기록도 이 컴퓨터에 남지 않는다. 그래서 그곳에서 받은 지적은
+    교훈도 시험 문제도 되지 못했다. 사용자 말을 발췌본 형식으로 남기고 교정 신호와 정리 대기에 올리면, 뒤 정리가 훅으로 잡은
+    교정과 같은 절차(retro)를 밟는다."""
+    b = need_brain()
+    if os.environ.get("CHANGELING_CHILD"):
+        # 뒤에서 도는 세션이 '사용자 말'을 지어 넣으면 확정(promote --by user)과 시험 문제의 근거가 된다
+        sys.exit("changeling: 교정은 사람이 있는 세션에서만 남깁니다(뒤에서 도는 세션에서는 하지 않습니다).")
+    said = nfc(" ".join(a.said)).strip()
+    if len(_norm(said)) < 6:
+        sys.exit("changeling: 사용자가 한 말을 그대로 적어 주세요(여섯 글자 이상).")
+    ts = now()
+    sid = "manual-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    where = _flat(a.where or "", 200)
+    body = [f"# 세션 발췌본\n\n- 세션: {sid}\n- 기간: {ts} ~ {ts}\n- 폴더: {where}\n"
+            "- 출처: 훅 없이 남긴 교정(`changeling correction`). 사용자 말은 세션이 옮겨 적은 것이다\n",
+            f"\n### 사용자 {ts}\n{redact(said, pii=True)}"]
+    if a.context:
+        body.append(f"\n### AI {ts}\n하던 일: {redact(nfc(a.context).strip(), pii=True)}")
+    if a.fixed:
+        body.append(f"\n### AI {ts}\n고친 것: {redact(nfc(a.fixed).strip(), pii=True)}")
+    dst = digest_path(b, {"session_id": sid})
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text("\n".join(body) + "\n", encoding="utf-8")
+    with locked(b):
+        append_line(b / ".changeling" / "signals.jsonl", {"ts": ts, "session_id": sid, "kind": "correction",
+                                                           "text": redact(_flat(said, 300), pii=True), "via": "manual"})
+        append_line(b / ".changeling" / "queue.jsonl", {"ts": ts, "session_id": sid, "transcript_path": "",
+                                                         "cwd": where, "reason": "manual"})
+    log(b, "correction", f"훅 없이 남긴 교정 {sid}" + (f" ({where})" if where else ""))
+    write_view(b)
+    # 뒤 정리를 여기서 띄우지 않는다. 폴더 접근 스레드에서는 이 명령이 Claude Code가 없는 VM에서 돈다.
+    # 교정이 든 대기는 다음 예약 실행(15분)이나 다음 세션 시작이 바로 정리한다(due)
+    print(f"교정을 남겼습니다: {dst}\n다음 정리(예약 실행이나 다음 세션 시작)가 교훈과 시험 문제로 만듭니다.")
 
 
 # ---------- 스킬 목록 ----------
@@ -3240,8 +3287,8 @@ def run_child(b, c, kind, prompt, cwd, tools, allow, deny, why, minutes, block_r
 
 def run_maintain(b, c, why):
     for e in read_jsonl(b / ".changeling" / "queue.jsonl"):  # 발췌본을 먼저 만들어 둔다
-        tp, dst = Path(e.get("transcript_path", "")), digest_path(b, e)
-        if tp.exists() and not dst.exists():
+        tp, dst = transcript_of(e), digest_path(b, e)
+        if tp and not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(digest(tp), encoding="utf-8")
     routine_usage(b)
@@ -4893,7 +4940,7 @@ def run_hook(a):
             with contextlib.suppress(Exception):  # 두뇌 안의 도구 사본을 지금 판에 맞춘다(바뀐 것이 없으면 파일 목록만 본다)
                 install_tool(b)
             q = read_jsonl(b / ".changeling" / "queue.jsonl")
-            if any(not digest_path(b, e).exists() and Path(e.get("transcript_path", "")).exists() for e in q):
+            if any(not digest_path(b, e).exists() and transcript_of(e) for e in q):
                 spawn(["queue", "digest"])
             spawn(["maintain"])  # 밀린 정리가 있으면 뒤에서 돈다. 없거나 꺼져 있으면 바로 끝난다
             with contextlib.suppress(Exception):  # 의미 검색 서버를 미리 띄운다(모델을 올리는 3~13초를 첫 요청 전에 끝낸다)
@@ -5023,6 +5070,12 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=30, help="backfill: 한 번에 넣을 세션 수")
     p.add_argument("--days", type=int, default=0, help="backfill: 최근 며칠 것만 (0은 전부)")
     p.set_defaults(fn=cmd_queue)
+    p = sub.add_parser("correction", help="훅이 없는 곳(Claude Projects 스레드 등)에서 받은 교정을 남기기")
+    p.add_argument("said", nargs="+", help="사용자가 한 말 그대로")
+    p.add_argument("--context", help="무엇을 하다가 지적받았나")
+    p.add_argument("--fixed", help="그 자리에서 무엇을 고쳤나")
+    p.add_argument("--where", help="어디서 받았나(예: Claude 프로젝트 이름, 스레드 제목)")
+    p.set_defaults(fn=cmd_correction)
     p = sub.add_parser("search", help="두뇌에서 찾기 (띄어쓰기·조사가 달라도 찾는다)")
     p.add_argument("query", nargs="+")
     p.add_argument("--limit", type=int, default=5)
