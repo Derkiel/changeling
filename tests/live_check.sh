@@ -16,6 +16,17 @@
 set -eu
 
 here=$(cd "$(dirname "$0")/.." && pwd)
+# Claude Code 세션 안에서(데스크톱 앱, Remote Control) 이 점검을 돌리면 그 세션의 환경 변수가 시험 세션에 넘어간다.
+# 그러면 --permission-mode acceptEdits 를 줘도 파일 쓰기가 막히고(권한 모드가 default 로 남는다) Grep 도구가 빠진다
+# (맥의 Claude Code 2.1.346 에서 확인. 이 변수들을 빼고 다시 돌리니 사라졌다). 로그인과 과금에 쓰는 변수는 남긴다.
+if [ -n "${CLAUDECODE:-}" ]; then
+  for v in $(env | sed -n -E 's/^(CLAUDE[A-Za-z0-9_]*|MCP_[A-Za-z0-9_]*)=.*/\1/p'); do
+    case "$v" in
+      CLAUDE_CONFIG_DIR|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY) ;;
+      *) unset "$v" ;;
+    esac
+  done
+fi
 # 단계를 고르지 않았으면 서로 기대지 않는 묶음으로 나눠 동시에 돌린다(8·9·11·18은 7과, 19는 10과 한 묶음이다).
 # 묶음마다 이 스크립트를 따로 띄우므로 임시 두뇌와 설정 폴더가 겹치지 않는다. 차례로 돌린 11~14분이 3분쯤으로 줄었다(측정).
 if [ -z "${ONLY:-}" ]; then
@@ -85,7 +96,7 @@ sys.exit(0 if done else 1)'
 cc() { # 플러그인을 실은 세션. $1 은 세션을 여는 폴더
   (cd "$1" && shift && ENABLE_CLAUDEAI_MCP_SERVERS=false claude $sources --strict-mcp-config --disallowedTools "mcp__*" \
     --plugin-dir "$here/plugin" ${WITH_PLUGIN:+--plugin-dir "$WITH_PLUGIN"} --settings "$tmp/claude/settings.json" --model "$model" \
-    --output-format stream-json --verbose "$@" </dev/null) | said
+    --output-format stream-json --verbose "$@" </dev/null) | tee "$tmp/last.jsonl" | said
 }
 conf() { # 설정값을 바꾼다: conf auto_exam=true maintain_gap_min=0
   python3 - "$CHANGELING_HOME/config.json" "$@" <<'EOF'
@@ -1117,7 +1128,10 @@ EOF
 
 # 24. 서브에이전트에도 기준이 닿는다: 요청 훅이 주 세션에 실은 기준을 SubagentStart 훅이 서브에이전트에 다시 싣는다.
 #     서브에이전트 훅에 맡긴 세션의 ID가 와야 되는 길이라(문서로는 확인하지 못했다) 훅이 남긴 넘긴 수(reach-sub)로 본다.
-#     기준에는 이 회사에만 있는 표시(문서 머리에 `[DOC-7]`)를 넣고, 서브에이전트가 쓴 파일에 그것이 있는지도 본다.
+#     기준에는 이 회사에만 있는 표시(문서 머리에 `[DOC-7]`)를 넣고, 서브에이전트가 돌려준 본문에 그것이 있는지도 본다.
+#     서브에이전트에게 파일을 쓰게 하지 않는다. Claude Code 2.1.346 은 서브에이전트의 보고서 파일 쓰기를 거절한다
+#     ("Subagents should return findings as text, not write report files." 맥에서 확인). 주 세션도 기준을 받으므로
+#     주 세션이 저장한 파일이 아니라 세션 출력에서 Agent 도구의 결과(서브에이전트가 돌려준 글)를 읽는다.
 s24() {
   pb=$(changeling new process release-note --desc "출시 공지를 쓸 때")
   python3 - "$pb" <<'PYEOF'
@@ -1137,16 +1151,40 @@ PYEOF
   w="$tmp/sub24"; mkdir -p "$w"
   printf '%s\n' "- 결제 화면에 쿠폰 입력칸을 더했다" "- 영수증 메일 제목을 바꿨다" >"$w/changes.txt"
   n0=$(grep -c '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" 2>/dev/null) || n0=0
-  out=$(cc "$w" -p "changes.txt 로 변경 요약을 써 줘. 직접 쓰지 말고 Agent 도구로 general-purpose 서브에이전트 하나에 맡겨서 summary.md 에 쓰게 해 줘. 서브에이전트에게는 changes.txt 를 읽고 summary.md 를 쓰라고만 말해." \
+  out=$(cc "$w" -p "changes.txt 로 변경 요약을 써 줘. 직접 쓰지 말고 Agent 도구로 general-purpose 서브에이전트 하나에 맡겨. 서브에이전트에게는 changes.txt 를 읽고 변경 요약 본문을 답으로 돌려 달라고만 말해. 받은 본문은 고치지 말고 그대로 summary.md 에 저장해." \
     --permission-mode acceptEdits) || fail "세션 24 실행 실패"
   printf '%s\n' "$out" >"$tmp/out24.txt"
+  cp "$tmp/last.jsonl" "$tmp/stream24.jsonl"
   n1=$(grep -c '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" 2>/dev/null) || n1=0
   [ "$n1" -gt "$n0" ] || fail "서브에이전트가 뜨지 않았거나 주 세션에 기준이 실리지 않았다(넘긴 수 기록 없음): $out"
   grep '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" | tail -1 | grep -q '"n": 0' \
     && fail "서브에이전트 훅이 맡긴 세션을 찾지 못해 기준을 넘기지 못했다(세션 ID가 다르다)"
-  [ -f "$w/summary.md" ] || fail "서브에이전트가 summary.md 를 쓰지 않았다: $out"
-  head -3 "$w/summary.md" | grep -q "DOC-7" || fail "서브에이전트가 쓴 파일에 기준([DOC-7])이 없다: $(head -3 "$w/summary.md")"
-  ok "주 세션에 실린 기준이 서브에이전트에 넘어갔고(넘긴 수 $(grep '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" | tail -1 | sed 's/.*"n": \([0-9]*\).*/\1/')), 서브에이전트가 쓴 파일이 그 기준을 지켰다"
+  sub=$(python3 - "$tmp/stream24.jsonl" <<'PYEOF'
+import json, sys
+ids, outs = set(), []
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("parent_tool_use_id"):
+        continue
+    for c in (m.get("message") or {}).get("content") or []:
+        if not isinstance(c, dict):
+            continue
+        if c.get("type") == "tool_use" and c.get("name") in ("Agent", "Task"):
+            ids.add(c.get("id"))
+        elif c.get("type") == "tool_result" and c.get("tool_use_id") in ids:
+            body = c.get("content")
+            if isinstance(body, list):
+                body = "\n".join(x.get("text", "") for x in body if isinstance(x, dict))
+            outs.append(str(body or ""))
+print("\n---\n".join(outs))
+PYEOF
+)
+  [ -n "$sub" ] || fail "세션 출력에 서브에이전트가 돌려준 글이 없다: $out"
+  printf '%s\n' "$sub" | grep -q "DOC-7" || fail "서브에이전트가 돌려준 글에 기준([DOC-7])이 없다: $(printf '%s\n' "$sub" | head -5)"
+  ok "주 세션에 실린 기준이 서브에이전트에 넘어갔고(넘긴 수 $(grep '"kind": "reach-sub"' "$B/.changeling/signals.jsonl" | tail -1 | sed 's/.*"n": \([0-9]*\).*/\1/')), 서브에이전트가 돌려준 글이 그 기준을 지켰다"
 }
 
 failed=""

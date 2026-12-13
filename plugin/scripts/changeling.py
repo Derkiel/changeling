@@ -1221,6 +1221,37 @@ def reach(p):
     return out
 
 
+RULES_MARK = "<!-- changeling criteria --rules 가 만든 파일이다."
+
+
+def reach_paths(p):
+    """'다른 일에서 지킬 기준'의 일마다 `파일:` 줄에 적은 경로 패턴: {일: [패턴]}. 그 파일을 다룰 때 실리는
+    경로별 규칙(.claude/rules 의 paths)으로 내보낼 때 쓴다. 요청 글에 기대지 않고 파일에 묶인다."""
+    out = {}
+    for part in re.split(r"^### +", section(p.body, REACH) or "", flags=re.M)[1:]:
+        head, _, rest = part.partition("\n")
+        globs = [g.strip().strip("`\"'") for ln in rest.splitlines() if ln.strip().startswith("파일:")
+                 for g in ln.strip()[3:].split(",") if g.strip().strip("`\"'")]
+        if globs:
+            out[head.strip()] = globs
+    return out
+
+
+def rules_files(b):
+    """경로별 규칙으로 내보낼 파일들: [(파일 이름, 내용)]. 확정된 플레이북의 기준 가운데 `파일:`이 있는 일만."""
+    out = []
+    for p, name, terms, lines in reach_all(b):
+        globs = reach_paths(p).get(name)
+        if not globs:
+            continue
+        key = re.sub(r"[^0-9A-Za-z가-힣]+", "-", f"{p.slug}-{name}").strip("-").lower()
+        head = "---\npaths:\n" + "".join(f'  - "{g}"\n' for g in globs) + "---\n"
+        out.append((f"changeling-{key}.md", head + f"{RULES_MARK} 원본은 changeling 두뇌의 {p.rel} 이다. "
+                    "고치려면 두뇌의 플레이북을 고치고 다시 만든다. -->\n\n"
+                    f"# {name} (회사 기준: {p.slug})\n\n" + "".join(f"- {x}\n" for x in lines)))
+    return out
+
+
 def apart(body):
     """본문에서 '다른 일에서 지킬 기준' 절을 뺀 글. 그 절의 찾는 말은 플레이북 자신을 부르는 말이 아니다."""
     t = section(body, REACH)
@@ -4939,6 +4970,8 @@ def code_guide(b, sid, cwd, c=None, again=False):
 def cmd_criteria(a):
     """확정된 플레이북이 다른 일에 미리 지키라고 한 기준. 일을 적으면 그 일의 기준을, 안 적으면 기준이 있는 일의 목록을 낸다."""
     b = need_brain()
+    if a.rules or a.write:
+        return criteria_rules(b, a)
     items, want = reach_all(b), " ".join(a.work)
     if want:
         heard, w = hearer(want), _norm(want)
@@ -4957,6 +4990,122 @@ def cmd_criteria(a):
         return
     for p, name, terms, lines in items:
         print(f"{name} ({ALIAS}: {', '.join(terms)}) ← {p.slug} {len(lines)}줄")
+
+
+def criteria_rules(b, a):
+    """`파일:`이 있는 기준을 저장소의 경로별 규칙(.claude/rules/changeling-*.md, 머리의 paths)으로 낸다. --write 가 없으면 보여 주기만 한다.
+    저장소 파일은 팀이 함께 쓰므로 커밋하지 않는다. 사용자가 보고 고른 뒤 커밋한다(changeling:retro 3번과 같은 길)."""
+    files = rules_files(b)
+    if not a.write:
+        if not files:
+            print("경로별 규칙으로 낼 기준이 없습니다. 확정된 플레이북의 '다른 일에서 지킬 기준'에서 일마다 `파일: <경로 패턴>` 줄을 적으면 낸다.")
+        for name, text in files:
+            print(f"=== .claude/rules/{name}\n{text}")
+        return
+    if os.environ.get("CHANGELING_CHILD"):
+        sys.exit("changeling: 뒤에서 도는 세션은 저장소 파일을 쓰지 않습니다.")
+    repo = Path(a.write).expanduser().resolve()
+    if not repo.is_dir():
+        sys.exit(f"changeling: 폴더가 아닙니다: {repo}")
+    d = repo / ".claude" / "rules"
+    mine = {f.name for f in d.glob("changeling-*.md") if f.read_text(encoding="utf-8", errors="replace").find(RULES_MARK) >= 0} \
+        if d.is_dir() else set()
+    wrote, same, skipped = [], [], []
+    for name, text in files:
+        f = d / name
+        if f.exists() and name not in mine:
+            skipped.append(name)  # 같은 이름의 다른 파일(사람이 쓴 것)은 덮지 않는다
+            continue
+        if f.exists() and f.read_text(encoding="utf-8") == text:
+            same.append(name)
+            continue
+        d.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+        wrote.append(name)
+    stale = sorted(mine - {n for n, _ in files})
+    for label, names in (("썼다", wrote), ("그대로", same), ("같은 이름의 다른 파일이 있어 건너뜀", skipped),
+                         ("더 내지 않는 기준(지우려면 직접 지운다)", stale)):
+        if names:
+            print(f"{label}: " + ", ".join(f".claude/rules/{n}" for n in names))
+    if not files:
+        print("경로별 규칙으로 낼 기준이 없습니다.")
+    elif wrote:
+        print(f"커밋하지 않았습니다. {repo} 에서 디프를 보고 팀과 정한 뒤 커밋합니다.")
+
+
+FORGOTTEN = "[지움]"
+
+
+def forget_files(b):
+    """지우기가 훑는 파일: 두뇌의 모든 파일(페이지, 원본, 세션 발췌본, inbox, 도구의 기록). git 기록과 두뇌 안의 도구 사본은 뺀다."""
+    for f in sorted(b.rglob("*")):
+        rel = f.relative_to(b).parts
+        if f.is_file() and rel[0] != ".git" and rel[:2] != (".changeling", "tool") and "__pycache__" not in rel:
+            yield f
+
+
+def cmd_forget(a):
+    """한 사람이나 한 자료를 두뇌 전체에서 지운다. --apply 가 없으면 어디에 몇 번 나오는지만 보여 준다.
+    글 파일은 그 말을 [지움]으로 바꾸고, 글로 읽을 수 없는 원본(PDF, 문서)은 그 자료를 지울 때만 파일째 지운다.
+    git 기록과 이미 내보낸 곳(프로젝트 지침, 저장소 규칙)에는 남는다. 기록에 남는 말을 늘리지 않게 그 말은 어디에도 적지 않는다."""
+    b = need_brain()
+    if a.apply and os.environ.get("CHANGELING_CHILD"):
+        sys.exit("changeling: 뒤에서 도는 세션은 지우지 않습니다(사람이 있는 세션에서 한다).")
+    terms = [nfc(t).strip() for t in (a.text or []) if t and t.strip()]
+    if any(len(_norm(t)) < 2 for t in terms):
+        sys.exit("changeling: 지울 말은 두 글자 이상이어야 합니다(짧은 말은 엉뚱한 곳까지 지운다).")
+    drop = []  # 파일째 지울 것: 그 자료의 출처 카드와 원본
+    if a.source:
+        card = find_page(b, a.source)
+        if card.kind != "source":
+            sys.exit(f"changeling: 출처 카드가 아닙니다: {card.rel}")
+        drop.append(card.path)
+        raw = card.get("raw")
+        if raw and (b / str(raw)).is_file():
+            drop.append(b / str(raw))
+    if not terms and not drop:
+        sys.exit("changeling: 지울 말이나 --source <출처 카드>를 적으세요.")
+    pats = [re.compile(re.escape(t), re.I) for t in terms]
+    if a.source:  # 다른 페이지가 이 자료를 가리키는 자리. 이름 자체는 흔한 낱말일 수 있어 [[이름]] 꼴만 지운다
+        pats.append(re.compile(r"\[\[" + re.escape(card.slug) + r"(\|[^\]]*)?\]\]"))
+    hits, unreadable = [], []
+    for f in forget_files(b):
+        if f in drop:
+            continue
+        try:
+            text = nfc(f.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, OSError):
+            unreadable.append(f)
+            continue
+        n = sum(len(p.findall(text)) for p in pats)
+        if n:
+            hits.append((f, n, text))
+    # 글로 읽지 못하는 원본에 그 말이 있는지는 알 수 없다. 그런 파일이 있으면 이름만 알린다(내용은 사람이 본다)
+    blind = [f for f in unreadable if "sources/raw" in f.relative_to(b).as_posix()]
+    rel = lambda f: f.relative_to(b).as_posix()  # noqa: E731
+    if not a.apply:
+        for f in drop:
+            print(f"파일째 지움: {rel(f)}")
+        for f, n, _ in hits:
+            print(f"{n}곳\t{rel(f)}")
+        print(f"파일 {len(hits)}개에서 {sum(n for _, n, _ in hits)}곳" + (f", 파일째 {len(drop)}개" if drop else "")
+              + ". 지우려면 같은 명령에 --apply 를 붙인다.")
+        if blind:
+            print(f"글로 읽지 못해 확인하지 못한 원본 {len(blind)}개(직접 열어 본다): " + ", ".join(rel(f) for f in blind[:10]))
+        return
+    for f, n, text in hits:
+        for p in pats:
+            text = p.sub(FORGOTTEN, text)
+        f.write_text(text, encoding="utf-8")
+    for f in drop:
+        f.unlink()
+    log(b, "forget", f"파일 {len(hits)}개에서 {sum(n for _, n, _ in hits)}곳을 지웠고 파일 {len(drop)}개를 지웠다(지운 말은 적지 않는다)")
+    refresh(b)
+    print(f"파일 {len(hits)}개에서 {sum(n for _, n, _ in hits)}곳을 {FORGOTTEN}으로 바꿨고, 파일 {len(drop)}개를 지웠습니다.")
+    if blind:
+        print(f"글로 읽지 못해 확인하지 못한 원본 {len(blind)}개(직접 열어 본다): " + ", ".join(rel(f) for f in blind[:10]))
+    print("두뇌의 git 기록에는 지우기 전 내용이 남아 있습니다. 기록까지 지워야 하면 git 기록을 다시 쓰는 도구로 직접 지워야 합니다. "
+          "Claude Code의 원래 세션 기록(~/.claude/projects), 프로젝트 지침, 저장소 규칙처럼 두뇌 밖에 있는 곳도 따로 지워야 합니다.")
 
 
 def cmd_questions(a):
@@ -5441,6 +5590,8 @@ def main(argv=None):
     p = sub.add_parser("criteria", help="확정된 프로세스가 다른 일(구현, 리뷰 등)에서 미리 지키라고 한 기준")
     p.add_argument("work", nargs="*", help="하려는 일(예: 구현, 코드 리뷰). 비우면 기준이 있는 일의 목록")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--rules", action="store_true", help="`파일:`이 있는 기준을 저장소의 경로별 규칙(.claude/rules)으로 보여 준다")
+    p.add_argument("--write", metavar="저장소", help="그 저장소의 .claude/rules/ 에 쓴다(커밋하지 않는다)")
     p.set_defaults(fn=cmd_criteria)
     p = sub.add_parser("code", help="코드 지도 조회: def | callers | callees | chain | outline | affected | query … · refresh · status")
     p.add_argument("args", nargs=argparse.REMAINDER)
@@ -5522,6 +5673,11 @@ def main(argv=None):
     p.set_defaults(fn=cmd_assets)
     sub.add_parser("context", help="세션 시작 글을 출력한다 (훅이 돌지 않는 곳: Claude 프로젝트, 다른 AI 도구)").set_defaults(fn=cmd_context)
     sub.add_parser("agents", help="다른 AI 도구의 AGENTS.md 에 넣을 글: 두뇌 안의 도구 사본으로 세션 시작 글을 읽게 한다").set_defaults(fn=cmd_agents)
+    p = sub.add_parser("forget", help="한 사람이나 한 자료를 두뇌 전체에서 지운다(먼저 보여 주고 --apply 로 지운다)")
+    p.add_argument("text", nargs="*", help="지울 말(이름, 이메일 등). 여러 표기를 함께 적는다")
+    p.add_argument("--source", help="지울 자료의 출처 카드 이름: 카드와 원본을 지우고 가리키는 자리를 지운다")
+    p.add_argument("--apply", action="store_true")
+    p.set_defaults(fn=cmd_forget)
     p = sub.add_parser("upgrade", help="두뇌를 이 판의 키트에 맞춘다: 손대지 않은 템플릿을 새 판으로, 없는 파일을 만든다")
     p.add_argument("--check", action="store_true", help="바꾸지 않고 무엇을 바꿀지만 본다")
     p.set_defaults(fn=cmd_upgrade)

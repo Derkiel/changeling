@@ -1853,6 +1853,31 @@ class ReachTest(Base):
         self.ask("s3", "런치 리뷰 해 줘")  # 알림으로 받은 플레이북도 그 세션이 쓴 것으로 본다
         self.assertIn("끄는 플래그 이름", self.context("subagent-start", dict(ev, session_id="s3")))
 
+    def test_criteria_with_file_patterns_become_path_scoped_rules(self):
+        """`파일:`이 있는 기준은 저장소의 경로별 규칙(.claude/rules, paths)으로 낸다. 커밋하지 않고, 사람이 쓴 같은 이름은 덮지 않는다."""
+        reach = self.REACH.replace("### 코드 리뷰\n찾는 말: 코드 리뷰, PR 리뷰\n",
+                                   "### 코드 리뷰\n찾는 말: 코드 리뷰, PR 리뷰\n파일: `shop/**/*.py`, migrations/*.sql\n")
+        self.book(reach=reach)
+        self.assertIn("코드 리뷰", self.ask("s1", "코드 리뷰해 줘"), "`파일:` 줄이 있어도 요청에 싣는 것은 그대로다")
+        out = self.changeling("criteria", "--rules").stdout
+        self.assertIn('=== .claude/rules/changeling-proc-launch-review-코드-리뷰.md\n---\npaths:\n  - "shop/**/*.py"\n  - "migrations/*.sql"\n---\n', out)
+        self.assertIn("- `ff_` 플래그 없이 켜지는 새 동작이 있는가 (왜: F1)", out)
+        self.assertNotIn("구현", out.split("# ")[-1].splitlines()[0], "`파일:`이 없는 일은 내지 않는다")
+        repo = self.tmp / "shop-repo"
+        repo.mkdir()
+        self.assertNotEqual(self.changeling("criteria", "--write", str(repo), ok=False,
+                                            env=dict(self.env, CHANGELING_CHILD="1")).returncode, 0, "뒤 세션은 저장소를 쓰지 않는다")
+        out = self.changeling("criteria", "--write", str(repo)).stdout
+        f = repo / ".claude" / "rules" / "changeling-proc-launch-review-코드-리뷰.md"
+        self.assertTrue(f.exists())
+        self.assertIn("커밋하지 않았습니다", out)
+        self.assertIn("그대로", self.changeling("criteria", "--write", str(repo)).stdout)
+        f.write_text("# 사람이 쓴 규칙\n", encoding="utf-8")
+        self.assertIn("같은 이름의 다른 파일이 있어 건너뜀", self.changeling("criteria", "--write", str(repo)).stdout)
+        self.assertEqual(f.read_text(encoding="utf-8"), "# 사람이 쓴 규칙\n")
+        m = load(self.env)
+        self.assertEqual(m.reach_paths(m.Page(self.brain, self.brain / self.BOOK)), {"코드 리뷰": ["shop/**/*.py", "migrations/*.sql"]})
+
     def test_a_review_request_after_a_pasted_diff_gets_the_criteria(self):
         """디프를 붙여 넣고 끝에 리뷰를 시켜도 그 일의 기준이 실린다. 요청의 앞 400자만 보던 때는 싣지 못했다."""
         self.book()
@@ -3725,3 +3750,57 @@ class UpgradeTest(Base):
             f = root / "templates" / "brain" / rel
             if f.exists():
                 self.assertNotIn(hashlib.sha256(f.read_bytes()).hexdigest(), shas, f"{rel}: 지금 판이 지난 판 목록에 있다")
+
+
+class ForgetTest(Base):
+    """한 사람이나 한 자료를 두뇌 전체(페이지, 세션 발췌본, 원본, 도구의 기록)에서 지운다."""
+
+    def test_a_person_is_shown_first_then_removed_everywhere(self):
+        p = self.new("domain", "billing-team", "--desc", "결제팀 사람과 역할")
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write("- 담당: 김민수 (minsu.kim@acme.example)\n- 승인: 박지은\n")
+        d = self.brain / "sources" / "raw" / "sessions"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "s1.md").write_text("### 사용자 2026-01-05T10:00\n김민수 님이 승인했어\n", encoding="utf-8")
+        self.changeling("correction", "김민수 말고 박지은이 승인한다고 했잖아")
+        before = self.changeling("forget", "김민수", "minsu.kim@acme.example").stdout
+        self.assertIn("domain/billing-team.md", before)
+        self.assertIn("sources/raw/sessions/s1.md", before)
+        self.assertIn("--apply", before)
+        self.assertIn("김민수", p.read_text(encoding="utf-8"), "--apply 없이는 바꾸지 않는다")
+        self.assertNotEqual(self.changeling("forget", "김민수", "--apply", ok=False,
+                                            env=dict(self.env, CHANGELING_CHILD="1")).returncode, 0)
+        out = self.changeling("forget", "김민수", "minsu.kim@acme.example", "--apply").stdout
+        self.assertIn("git 기록에는 지우기 전 내용이 남아 있습니다", out)
+        for f in self.brain.rglob("*"):
+            if f.is_file() and ".git" not in f.relative_to(self.brain).parts[:1] and "tool" not in f.relative_to(self.brain).parts[:2]:
+                with contextlib.suppress(UnicodeDecodeError):
+                    self.assertNotIn("김민수", f.read_text(encoding="utf-8"), f)
+        self.assertIn("- 담당: [지움] ([지움])", p.read_text(encoding="utf-8"))
+        self.assertIn("박지은", p.read_text(encoding="utf-8"))
+        self.assertIn("[forget]", self.read("log.md"))
+        for ln in self.read(".changeling/signals.jsonl").splitlines():
+            json.loads(ln)  # 도구의 기록은 고친 뒤에도 읽힌다
+
+    def test_a_source_card_and_its_raw_file_go_and_mentions_are_cleared(self):
+        src = self.tmp / "vendor-contract.txt"
+        src.write_text("계약 단가 1,200원\n", encoding="utf-8")
+        inbox = self.brain / "inbox" / "vendor-contract.txt"
+        shutil.copyfile(src, inbox)
+        card = Path(self.changeling("intake", "inbox/vendor-contract.txt", "--desc", "업체 계약서").stdout.strip().splitlines()[0])
+        slug = card.stem
+        raw = self.brain / load(self.env).Page(self.brain, card).get("raw")
+        self.assertTrue(raw.exists())
+        p = self.new("domain", "vendor-price", "--desc", "업체 단가")
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(f"- 단가는 1,200원이다 (출처: [[{slug}]])\n- 폴더 이름 {slug} 은 다른 자료에도 쓴다\n")
+        self.assertIn("파일째 지움", self.changeling("forget", "--source", slug).stdout)
+        self.changeling("forget", "--source", slug, "--apply")
+        self.assertFalse(card.exists())
+        self.assertFalse(raw.exists())
+        self.assertIn("(출처: [지움])", p.read_text(encoding="utf-8"))
+        self.assertIn(f"폴더 이름 {slug} 은", p.read_text(encoding="utf-8"), "카드 이름이 [[ ]] 밖에 있으면 지우지 않는다")
+
+    def test_short_words_are_refused(self):
+        self.assertNotEqual(self.changeling("forget", "김", ok=False).returncode, 0)
+        self.assertNotEqual(self.changeling("forget", ok=False).returncode, 0)
