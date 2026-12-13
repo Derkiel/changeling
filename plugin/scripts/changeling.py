@@ -5033,6 +5033,116 @@ def criteria_rules(b, a):
         print(f"커밋하지 않았습니다. {repo} 에서 디프를 보고 팀과 정한 뒤 커밋합니다.")
 
 
+TEAM_MARK = ".changeling-export.json"  # 내보낸 플러그인 폴더에 둔다: 스킬 이름 → 쓴 파일의 지문. 손으로 고친 파일을 덮지 않으려는 것
+TEAM_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+
+
+def team_skill_text(p):
+    """확정 플레이북을 팀 플러그인의 스킬 글로 바꾼다. 두뇌 밖에서는 [[링크]]가 풀리지 않아 글자로 바꾸고, 두뇌의 메타(확정 근거, 지문)는 뺀다."""
+    links = []
+
+    def unlink(m):
+        links.append(m.group(1))
+        return m.group(2) or m.group(1)
+    body = re.sub(r"\[\[([^\]|]+)(?:\|([^\]]*))?\]\]", unlink, p.body).strip()
+    desc = _flat(str(p.get("description") or p.slug), 1000)
+    text = (dump_fm({"name": p.slug, "description": desc}) + "\n" + body + "\n\n"
+            "(이 스킬은 changeling 두뇌의 확정 플레이북에서 냈다. 고칠 때는 낸 사람이 두뇌에서 고치고 다시 낸다.)\n")
+    return text, links
+
+
+def cmd_team(a):
+    """확정 플레이북을 팀의 플러그인 마켓플레이스 폴더로 낸다(team export). 고른 플레이북만, 확정된 것만 낸다.
+    git 커밋과 푸시는 하지 않는다: 팀 저장소에 무엇이 올라가는지는 사람이 디프를 보고 정한다(GUIDE 18.7)."""
+    b = need_brain()
+    if os.environ.get("CHANGELING_CHILD"):
+        sys.exit("changeling: 뒤에서 도는 세션은 팀 저장소에 쓰지 않습니다.")
+    out = Path(a.out).expanduser().resolve()
+    if out == b.resolve() or b.resolve() in out.parents:
+        sys.exit("changeling: 두뇌 안에는 내지 않습니다. 팀 마켓플레이스 저장소의 폴더를 적으세요.")
+    for label, v in (("--marketplace", a.marketplace), ("--plugin", a.plugin)):
+        if v and not TEAM_NAME_RE.match(v):
+            sys.exit(f"changeling: {label} 이름은 영문 소문자, 숫자, 하이픈만 씁니다: {v}")
+    picked, refused = [], []
+    for name in a.playbooks:
+        p = find_page(b, name)
+        if p.kind != "process" or p.path.name != "SKILL.md":
+            refused.append((p.rel, "스킬 폴더 형식의 플레이북이 아니다"))
+        elif p.status != "confirmed":
+            refused.append((p.rel, "확정되지 않았다(미확인 플레이북은 팀에 내지 않는다)"))
+        elif scan_secrets(p.text):
+            refused.append((p.rel, "비밀값으로 보이는 것이 있다: " + ", ".join(scan_secrets(p.text)[:3])))
+        elif drifted(p):
+            refused.append((p.rel, "확정한 뒤 내용이 바뀌었다(다시 확정한 뒤 낸다)"))
+        else:
+            picked.append(p)
+    for rel_, why in refused:
+        print(f"내지 않음: {rel_} ({why})")
+    if not picked:
+        sys.exit("changeling: 낼 플레이북이 없습니다.")
+    mp_file = out / ".claude-plugin" / "marketplace.json"
+    try:
+        mp = json.loads(mp_file.read_text(encoding="utf-8")) if mp_file.is_file() else {}
+    except ValueError:
+        sys.exit(f"changeling: 읽을 수 없는 marketplace.json 입니다: {mp_file}")
+    mp_name = mp.get("name") or a.marketplace or "team-playbooks"
+    plugin = a.plugin or "playbooks"
+    pdir = out / "plugins" / plugin
+    pj = pdir / ".claude-plugin" / "plugin.json"
+    if pj.is_file():
+        try:
+            if json.loads(pj.read_text(encoding="utf-8")).get("name") != plugin:
+                sys.exit(f"changeling: {pj} 의 name 이 {plugin} 과 다릅니다. --plugin 으로 그 이름을 적으세요.")
+        except ValueError:
+            sys.exit(f"changeling: 읽을 수 없는 plugin.json 입니다: {pj}")
+    mark = pdir / TEAM_MARK
+    try:
+        known = json.loads(mark.read_text(encoding="utf-8")) if mark.is_file() else {}
+    except ValueError:
+        known = {}
+    wrote, same, skipped, links = [], [], [], set()
+    for p in picked:
+        text, ls = team_skill_text(p)
+        links.update(ls)
+        f = pdir / "skills" / p.slug / "SKILL.md"
+        if f.exists():
+            now = hashlib.sha256(f.read_bytes()).hexdigest()
+            if f.read_text(encoding="utf-8", errors="replace") == text:
+                same.append(p.slug)
+                continue
+            if known.get(p.slug) != now:
+                skipped.append(p.slug)  # 키트가 쓴 그대로가 아니다(팀원이 고쳤거나 다른 사람이 만든 스킬)
+                continue
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+        known[p.slug] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        wrote.append(p.slug)
+    if not pj.is_file():
+        pj.parent.mkdir(parents=True, exist_ok=True)
+        pj.write_text(json.dumps({"name": plugin, "description": "팀이 확정한 일하는 방식(플레이북)"},
+                                 ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    entry = {"name": plugin, "source": f"./plugins/{plugin}", "description": "팀이 확정한 일하는 방식(플레이북)"}
+    plugins_ = [e for e in mp.get("plugins") or [] if isinstance(e, dict) and e.get("name") != plugin]
+    old = next((e for e in mp.get("plugins") or [] if isinstance(e, dict) and e.get("name") == plugin), None)
+    mp.update({"name": mp_name, "owner": mp.get("owner") or {"name": a.owner or mp_name},
+               "plugins": plugins_ + [dict(entry, **{k: v for k, v in (old or {}).items() if k not in ("name", "source")})]})
+    mp_file.parent.mkdir(parents=True, exist_ok=True)
+    mp_file.write_text(json.dumps(mp, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if wrote:
+        mark.write_text(json.dumps(known, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    for label, names in (("썼다", wrote), ("그대로", same), ("손으로 고친 흔적이 있어 건너뜀(직접 맞춘다)", skipped)):
+        if names:
+            print(f"{label}: " + ", ".join(f"plugins/{plugin}/skills/{n}" for n in names))
+    if links:
+        print("두뇌 밖에서는 풀리지 않아 글자로 바꾼 링크: " + ", ".join(sorted(links)))
+    log(b, "team", f"팀 플러그인 {plugin}@{mp_name}: 낸 것 {len(wrote)}, 그대로 {len(same)}, 건너뜀 {len(skipped)}")
+    print(f"커밋하지 않았습니다. {out} 에서 디프를 보고 커밋, 푸시합니다. 확인: claude plugin validate {out}")
+    print(f"팀원 설치: claude plugin marketplace add <팀 저장소> 뒤 claude plugin install {plugin}@{mp_name}")
+    print("모두에게 깔려면 관리자가 관리 설정에 넣는다: " + json.dumps({
+        "extraKnownMarketplaces": {mp_name: {"source": {"source": "github", "repo": "<회사>/<팀 저장소>"}, "autoUpdate": True}},
+        "enabledPlugins": {f"{plugin}@{mp_name}": True}}, ensure_ascii=False))
+
+
 FORGOTTEN = "[지움]"
 
 
@@ -5593,6 +5703,15 @@ def main(argv=None):
     p.add_argument("--rules", action="store_true", help="`파일:`이 있는 기준을 저장소의 경로별 규칙(.claude/rules)으로 보여 준다")
     p.add_argument("--write", metavar="저장소", help="그 저장소의 .claude/rules/ 에 쓴다(커밋하지 않는다)")
     p.set_defaults(fn=cmd_criteria)
+    p = sub.add_parser("team", help="확정 플레이북을 팀의 플러그인 마켓플레이스 폴더로 낸다: team export <폴더> <플레이북>...")
+    tsub = p.add_subparsers(dest="team_cmd", required=True)
+    t = tsub.add_parser("export", help="고른 확정 플레이북을 <폴더>/plugins/<플러그인>/skills/ 로 내고 marketplace.json 을 맞춘다(커밋하지 않는다)")
+    t.add_argument("out", help="팀 마켓플레이스 저장소의 폴더")
+    t.add_argument("playbooks", nargs="+", help="낼 플레이북 이름(확정된 것만)")
+    t.add_argument("--marketplace", help="marketplace.json 이 없을 때 쓸 마켓플레이스 이름(기본 team-playbooks)")
+    t.add_argument("--plugin", help="플러그인 이름(기본 playbooks)")
+    t.add_argument("--owner", help="marketplace.json 의 owner.name (없을 때만)")
+    p.set_defaults(fn=cmd_team)
     p = sub.add_parser("code", help="코드 지도 조회: def | callers | callees | chain | outline | affected | query … · refresh · status")
     p.add_argument("args", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_code)

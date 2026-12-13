@@ -1878,6 +1878,50 @@ class ReachTest(Base):
         m = load(self.env)
         self.assertEqual(m.reach_paths(m.Page(self.brain, self.brain / self.BOOK)), {"코드 리뷰": ["shop/**/*.py", "migrations/*.sql"]})
 
+    def test_confirmed_playbooks_go_out_as_a_team_marketplace(self):
+        """고른 확정 플레이북만 팀 마켓플레이스 폴더의 플러그인 스킬로 낸다. 커밋하지 않고, 손으로 고친 스킬과 다른 플러그인 항목은 그대로 둔다."""
+        self.book()
+        self.new("process", "draft-notes", "--desc", "아직 배우는 중인 일")
+        self.edit(self.BOOK, "## 승인·담당", "참고: [[dom-billing|결제 규칙]]\n\n## 승인·담당")
+        self.changeling("promote", "proc-launch-review", "--by", "user", "--note", "링크를 더한 판도 맞다")
+        mk = self.tmp / "team-market"
+        (mk / ".claude-plugin").mkdir(parents=True)
+        (mk / ".claude-plugin" / "marketplace.json").write_text(json.dumps(
+            {"name": "acme-tools", "owner": {"name": "플랫폼팀"}, "plugins": [{"name": "formatter", "source": "./plugins/formatter"}]}), encoding="utf-8")
+        self.assertNotEqual(self.changeling("team", "export", str(mk), "proc-launch-review", ok=False,
+                                            env=dict(self.env, CHANGELING_CHILD="1")).returncode, 0, "뒤 세션은 팀 저장소에 쓰지 않는다")
+        self.assertNotEqual(self.changeling("team", "export", str(self.brain / "out"), "proc-launch-review", ok=False).returncode, 0,
+                            "두뇌 안에는 내지 않는다")
+        out = self.changeling("team", "export", str(mk), "proc-launch-review", "proc-draft-notes").stdout
+        self.assertIn("내지 않음: process/proc-draft-notes/SKILL.md (확정되지 않았다", out)
+        self.assertIn("커밋하지 않았습니다", out)
+        self.assertIn('"playbooks@acme-tools": true', out)
+        skill = mk / "plugins" / "playbooks" / "skills" / "proc-launch-review" / "SKILL.md"
+        text = skill.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\nname: proc-launch-review\ndescription: 기능을 출시하기 전에 런치 리뷰를 받을 때\n---\n"), text[:200])
+        self.assertIn("참고: 결제 규칙", text)
+        self.assertNotIn("[[", text)
+        self.assertNotIn("confirmed", text, "두뇌의 확정 메타는 내지 않는다")
+        self.assertIn("두뇌 밖에서는 풀리지 않아 글자로 바꾼 링크: dom-billing", out)
+        self.assertFalse((mk / "plugins" / "playbooks" / "skills" / "proc-draft-notes").exists())
+        mp = json.loads((mk / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual(mp["name"], "acme-tools")
+        self.assertEqual(mp["owner"], {"name": "플랫폼팀"})
+        self.assertEqual([e["name"] for e in mp["plugins"]], ["formatter", "playbooks"])
+        self.assertEqual(mp["plugins"][1]["source"], "./plugins/playbooks")
+        self.assertNotIn("version", json.dumps(mp), "판을 적지 않아 팀원이 커밋을 따라 새 판을 받는다")
+        self.assertEqual(json.loads((mk / "plugins" / "playbooks" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["name"], "playbooks")
+        self.assertIn("그대로", self.changeling("team", "export", str(mk), "proc-launch-review").stdout)
+        skill.write_text(text + "\n팀원이 더한 줄\n", encoding="utf-8")
+        self.edit(self.BOOK, "참고: [[dom-billing|결제 규칙]]", "참고: [[dom-billing|결제 규칙]]과 환불 규칙")
+        self.changeling("promote", "proc-launch-review", "--by", "user", "--note", "환불도 본다")
+        self.assertIn("손으로 고친 흔적이 있어 건너뜀", self.changeling("team", "export", str(mk), "proc-launch-review").stdout)
+        self.assertIn("팀원이 더한 줄", skill.read_text(encoding="utf-8"))
+        self.edit(self.BOOK, "과 환불 규칙", "과 환불 규칙, 키 sk-ant-api03-" + "a" * 40)
+        self.assertIn("비밀값으로 보이는 것이 있다", self.changeling("team", "export", str(mk), "proc-launch-review", ok=False).stdout)
+        self.edit(self.BOOK, ", 키 sk-ant-api03-" + "a" * 40, " 다시 고침")
+        self.assertIn("확정한 뒤 내용이 바뀌었다", self.changeling("team", "export", str(mk), "proc-launch-review", ok=False).stdout)
+
     def test_a_review_request_after_a_pasted_diff_gets_the_criteria(self):
         """디프를 붙여 넣고 끝에 리뷰를 시켜도 그 일의 기준이 실린다. 요청의 앞 400자만 보던 때는 싣지 못했다."""
         self.book()
