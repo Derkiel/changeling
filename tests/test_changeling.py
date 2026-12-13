@@ -1832,6 +1832,10 @@ class ReachTest(Base):
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SubagentStart")
         self.assertEqual(self.context("subagent-start", {"session_id": "s9", "agent_id": "a4", "agent_type": "Explore"}), "",
                          "다른 세션의 기준은 싣지 않는다")
+        sig = [json.loads(x) for x in self.read(".changeling/signals.jsonl").splitlines()]
+        self.assertEqual([(x["session_id"], x["agent"], x["n"]) for x in sig if x["kind"] == "reach-sub"],
+                         [("s1", "general-purpose", 1), ("s1", "Explore", 1)],
+                         "넘긴 수를 남긴다(실제 세션 점검이 서브에이전트 훅에 맡긴 세션의 ID가 오는지 이것으로 본다)")
 
     def test_a_review_request_after_a_pasted_diff_gets_the_criteria(self):
         """디프를 붙여 넣고 끝에 리뷰를 시켜도 그 일의 기준이 실린다. 요청의 앞 400자만 보던 때는 싣지 못했다."""
