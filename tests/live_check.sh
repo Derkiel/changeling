@@ -77,6 +77,8 @@ for line in sys.stdin:
         m = json.loads(line)
     except ValueError:
         continue
+    if not isinstance(m, dict):
+        continue
     if m.get("type") == "assistant" and not m.get("parent_tool_use_id"):
         msg = m.get("message") or {}
         for c in msg.get("content") or []:
@@ -1167,9 +1169,11 @@ for line in open(sys.argv[1], encoding="utf-8"):
         m = json.loads(line)
     except ValueError:
         continue
-    if m.get("parent_tool_use_id"):
+    # 스트림에는 사전이 아닌 줄도 섞인다(맥에서 한 번 이 줄에서 멈춰 서브에이전트의 글을 놓쳤다)
+    if not isinstance(m, dict) or m.get("parent_tool_use_id"):
         continue
-    for c in (m.get("message") or {}).get("content") or []:
+    msg = m.get("message")
+    for c in (msg.get("content") if isinstance(msg, dict) else None) or []:
         if not isinstance(c, dict):
             continue
         if c.get("type") == "tool_use" and c.get("name") in ("Agent", "Task"):
