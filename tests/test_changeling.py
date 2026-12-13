@@ -2686,9 +2686,11 @@ class RoutineTest(WithFakeClaude):
         self.assertIn("status: active", page.read_text(encoding="utf-8"), "두 세션에서 쓰이면 시험 운영을 끝낸다")
         idle = self.routine("daily-digest")
         self.rstate("daily-digest", unused=3)
-        n = len(self.calls())
+        # 같은 tick 이 밀린 정리(inbox 의 메모)를 띄울 수 있다. 정리 세션은 빼고 되풀이 일의 세션만 센다
+        made = lambda: [c for c in self.calls() if "되풀이되는 일을 미리 해 두는 세션" in c["argv"][1]]  # noqa: E731
+        n = len(made())
         self.changeling("tick")
-        self.assertEqual(len(self.calls()), n, "알렸는데도 세 번 쓰이지 않은 일은 더 만들지 않는다")
+        self.assertEqual(len(made()), n, "알렸는데도 세 번 쓰이지 않은 일은 더 만들지 않는다")
         self.assertIn("status: paused", idle.read_text(encoding="utf-8"))
         self.assertIn("daily-digest: 만들어 둔 결과가 쓰이지 않아 멈췄다", self.context("session-start"))
         self.changeling("routine", "resume", "daily-digest", "--note", "그거 다시 해줘")
@@ -3516,3 +3518,85 @@ class RepoLessonTest(Base):
         for raw in ("git@github.com:Acme/Pay.git", "https://github.com/acme/pay/", "ssh://git@github.com:22/acme/pay.git",
                     "https://user:tok@github.com/acme/pay.git", "github.com/acme/pay"):
             self.assertEqual(m.norm_repo(raw), "github.com/acme/pay", raw)
+
+
+class DesktopRoutineTest(WithFakeClaude):
+    """되풀이되는 일을 Claude 데스크톱 앱의 로컬 예약 작업으로 옮긴다. 앱이 돌리면 changeling 예약 실행은 그 일을 돌리지 않고,
+    결과물은 `routine record`로 남아 다음 세션이 같은 방식으로 알린다."""
+
+    routine = RoutineTest.routine
+    rstate = RoutineTest.rstate
+
+    def test_export_gives_cron_folder_and_prompt(self):
+        page = self.routine(schedule="weekly fri 08:30")
+        out = self.changeling("routine", "export", "weekly-report-draft").stdout
+        self.assertIn("- 이름: changeling-weekly-report-draft", out)
+        self.assertIn(f"- 작업 폴더: {self.brain}", out)
+        self.assertIn("Custom, `30 8 * * 5`", out)
+        self.assertIn("changeling routine check weekly-report-draft", out)
+        self.assertIn(str(page), out)
+        self.assertIn(f"{self.brain / 'routines' / 'out' / 'weekly-report-draft'}/<오늘 날짜 YYYY-MM-DD>.md", out)
+        self.assertIn("changeling routine record weekly-report-draft", out)
+        self.assertEqual(self.calls(), [], "옮길 값만 낸다. 세션을 띄우지 않는다")
+
+    def test_cron_of_every_schedule(self):
+        m = load(self.env)
+        cases = {"daily 07:05": ("5 7 * * *", True), "weekdays 09:00": ("0 9 * * 1-5", True),
+                 "weekly sun 18:00": ("0 18 * * 0", True), "weekly mon 08:00": ("0 8 * * 1", True),
+                 "monthly 25 10:30": ("30 10 25 * *", True), "quarterly 3 15 09:00": ("0 9 15 3,6,9,12 *", True),
+                 "every 6h": ("0 */6 * * *", True), "every 5h": ("0 * * * *", False),
+                 "biweekly 2026-12-11 08:30": ("30 8 * * 5", False)}  # 2026-12-11 은 금요일
+        for spec, want in cases.items():
+            self.assertEqual(m.cron_of(spec), want, spec)
+        with self.assertRaises(ValueError):
+            m.cron_of("sometimes")
+
+    def test_marked_routine_is_not_run_by_tick_and_record_feeds_the_next_session(self):
+        self.routine()
+        self.assertEqual(self.changeling("routine", "check", "weekly-report-draft").stdout.split(":")[0], "돈다")
+        self.changeling("routine", "export", "weekly-report-draft", "--mark")
+        self.assertIn("runner: desktop", self.read("routines/weekly-report-draft.md"))
+        self.changeling("tick")
+        self.assertEqual(self.calls(), [], "데스크톱이 돌리는 일은 changeling 예약 실행이 돌리지 않는다")
+        self.assertIn("Claude 데스크톱 예약 작업이 돌린다", self.changeling("routine", "list").stdout)
+        # 데스크톱의 세션이 결과물을 쓰고 기록한다
+        d = self.brain / "routines" / "out" / "weekly-report-draft"
+        d.mkdir(parents=True)
+        out = d / f"{time.strftime('%Y-%m-%d')}.md"
+        out.write_text("# 주간 보고 초안\n", encoding="utf-8")
+        self.changeling("routine", "record", "weekly-report-draft", str(out))
+        r = self.changeling("routine", "check", "weekly-report-draft", ok=False)
+        self.assertEqual((r.returncode, r.stdout.strip()), (1, "돌지 않는다: 이번 차례를 이미 했다"))
+        ctx = self.context("session-start")
+        self.assertIn(f"{out} (시험 운영)", ctx)
+        self.changeling("routine", "pause", "weekly-report-draft")
+        r = self.changeling("routine", "check", "weekly-report-draft", ok=False)
+        self.assertIn("상태가 paused다", r.stdout)
+        self.changeling("routine", "export", "weekly-report-draft", "--unmark")
+        self.assertNotIn("runner:", self.read("routines/weekly-report-draft.md"))
+
+    def test_check_without_any_record_is_a_first_run(self):
+        self.routine()
+        f = self.brain / ".changeling" / "routines.json"
+        f.write_text("{}", encoding="utf-8")  # 예약 실행을 한 번도 돌리지 않은 컴퓨터
+        self.assertTrue(self.changeling("routine", "check", "weekly-report-draft").stdout.startswith("돈다"))
+
+    def test_record_only_takes_a_result_in_its_own_folder(self):
+        self.routine()
+        stray = self.brain / "domain" / "x.md"
+        stray.write_text("x\n", encoding="utf-8")
+        r = self.changeling("routine", "record", "weekly-report-draft", str(stray), ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        d = self.brain / "routines" / "out" / "weekly-report-draft"
+        d.mkdir(parents=True)
+        (d / "empty.md").write_text("", encoding="utf-8")
+        self.assertNotEqual(self.changeling("routine", "record", "weekly-report-draft", str(d / "empty.md"), ok=False).returncode, 0)
+        self.assertNotEqual(self.changeling("routine", "record", "weekly-report-draft", str(d / ".." / ".." / ".." / "domain" / "x.md"),
+                                            ok=False).returncode, 0)
+
+    def test_background_sessions_cannot_hand_off(self):
+        self.routine()
+        r = self.changeling("routine", "export", "weekly-report-draft", "--mark", ok=False,
+                            env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("runner:", self.read("routines/weekly-report-draft.md"))

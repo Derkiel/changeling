@@ -29,3 +29,7 @@
 ## 덧붙임: 저장소별 교훈을 넣을 곳 (2026-12-13)
 
 - Claude Code memory 문서(https://code.claude.com/docs/en/memory, 직접 확인): `.claude/rules/`의 파일은 머리의 `paths:`로 그 경로의 파일을 다룰 때만 실린다. 저장소에 `CLAUDE.md`가 없으면 `AGENTS.md`를 대신 읽고(v2.1.277 이상), `CLAUDE.md`가 있으면 `CLAUDE.md`만 읽는다. `.claude/rules/`는 어느 쪽이든 함께 실린다. 그래서 키트는 저장소별 교훈을 `.claude/rules/<주제>.md` → `CLAUDE.md`(또는 `AGENTS.md`) 순으로 제안한다(GUIDE 10장).
+
+## 덧붙임: 데스크톱 예약 작업 (2026-12-13)
+
+- Claude Code desktop-scheduled-tasks 문서(https://code.claude.com/docs/en/desktop-scheduled-tasks, 직접 확인): 로컬 작업은 앱이 열려 있고 컴퓨터가 깨어 있을 때만 돈다. 놓친 차례는 지난 7일 가운데 가장 최근 것 한 번만 따라잡는다. Custom 일정은 이 컴퓨터 시각의 cron이고 요일은 숫자(일요일 0)이며, 양식은 한 시간보다 잦은 일정을 받지 않는다. 작업 파일 `~/.claude/scheduled-tasks/<이름>/SKILL.md`(또는 `CLAUDE_CONFIG_DIR` 아래)에는 `name`, `description`과 지시문만 있고 일정·폴더·켜짐은 파일에 없다. 그래서 키트는 파일을 만들지 않고 앱에 넣을 값을 낸다(GUIDE 11.1절).
