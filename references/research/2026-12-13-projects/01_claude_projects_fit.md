@@ -25,3 +25,7 @@
 - 실제 Projects 스레드가 프로젝트 지침대로 `changeling correction`을 쓰는지, 폴더 접근의 VM에서 이 명령이 쓰는 파일(덧붙이기만 한다)이 문제없이 남는지.
 - Remote Control 스레드에서 키트의 훅이 도는지.
 - 우선순위 목록의 나머지(P1, P2)는 아직 손대지 않았다. 목록은 Claude Docs 문서 "changeling 재점검: Claude Projects 시대에 바꿀 것과 개선 아이디어"에 있다.
+
+## 덧붙임: 저장소별 교훈을 넣을 곳 (2026-12-13)
+
+- Claude Code memory 문서(https://code.claude.com/docs/en/memory, 직접 확인): `.claude/rules/`의 파일은 머리의 `paths:`로 그 경로의 파일을 다룰 때만 실린다. 저장소에 `CLAUDE.md`가 없으면 `AGENTS.md`를 대신 읽고(v2.1.277 이상), `CLAUDE.md`가 있으면 `CLAUDE.md`만 읽는다. `.claude/rules/`는 어느 쪽이든 함께 실린다. 그래서 키트는 저장소별 교훈을 `.claude/rules/<주제>.md` → `CLAUDE.md`(또는 `AGENTS.md`) 순으로 제안한다(GUIDE 10장).

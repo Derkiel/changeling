@@ -4744,6 +4744,54 @@ def cmd_view(a):
     print(json.dumps(write_view(b) or {}, ensure_ascii=False, indent=1))
 
 
+def norm_repo(s):
+    """저장소를 가리키는 말을 견줄 수 있게 고른다. git@github.com:acme/pay.git, https://github.com/acme/pay → github.com/acme/pay"""
+    s = str(s or "").strip().lower()
+    s = re.sub(r"^(git\+)?[a-z]+://", "", s)
+    s = re.sub(r"^[^@/]+@", "", s)
+    s = re.sub(r"^([^/:]+):\d+/", r"\1/", s)  # ssh://host:22/…
+    s = re.sub(r"^([^/:]+):", r"\1/", s)  # git@host:owner/…
+    return re.sub(r"(\.git)?/*$", "", s)
+
+
+def repo_ids(cwd):
+    """이 폴더가 든 git 저장소를 가리키는 말들: 원격 주소마다 고른 값과 맨 위 폴더 이름. 저장소가 아니면 빈 집합."""
+    def run(*args):
+        try:
+            r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, errors="replace",
+                               stdin=subprocess.DEVNULL, timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return r.stdout if r.returncode == 0 else ""
+    if not cwd or not Path(cwd).is_dir():
+        return set()
+    top = run("rev-parse", "--show-toplevel").strip()
+    if not top:
+        return set()
+    ids = {norm_repo(Path(top).name)}
+    for ln in run("remote", "-v").splitlines():
+        parts = ln.split()
+        if len(parts) >= 2:
+            ids.add(norm_repo(parts[1]))
+    return {i for i in ids if i}
+
+
+def repo_lessons(b, cwd, ps=None):
+    """이 저장소에만 맞아 저장소 안에 넣기로 한 후보 교훈(머리의 `repo:`). 두뇌의 rules.md 는 모든 저장소의 세션에 실려서
+    그런 교훈은 저장소의 .claude/rules·CLAUDE.md 에 제안한다(changeling:retro 3번). 뒤 세션은 저장소를 고치지 못하므로,
+    그 저장소에서 사람이 있는 세션이 열릴 때 알린다."""
+    mine = [p for p in (ps if ps is not None else pages(b))
+            if p.kind == "lesson" and p.status == "candidate" and norm_repo(p.get("repo"))]
+    if not mine:
+        return []
+    ids = repo_ids(cwd)
+    if not ids:
+        return []
+    def hit(want):
+        return any(i == want or i.endswith("/" + want) for i in ids)
+    return [p for p in mine if hit(norm_repo(p.get("repo")))]
+
+
 def session_start_text(b, data):
     script = Path(__file__).resolve()
     if not (b / "_schema.md").exists():
@@ -4768,6 +4816,12 @@ def session_start_text(b, data):
     out.append(f"\n확인 대기: 미확인 페이지 {len(s['working'])}개, [?] {s['unverified_lines']}줄, "
                f"CONFLICT {s['conflicts']}건, 후보 교훈 {len(s['lessons_candidate'])}건. "
                "사용자가 일하다가 관련 내용을 말해 주면 바로 반영한다.")
+    with contextlib.suppress(Exception):
+        mine = repo_lessons(b, data.get("cwd") or os.getcwd())
+        if mine:
+            out.append("이 저장소에 넣을 후보 교훈(두뇌의 rules.md가 아니라 이 저장소 안에 넣는다. 처음 답할 때 changeling:retro 3번대로 "
+                       "고칠 내용을 디프로 보여 주고 사용자에게 한 번 묻는다): "
+                       + "; ".join(f"{p.slug} {_flat(str(p.meta.get('description', '')), 60)}" for p in mine[:3]))
     if s["drifted"]:
         out.append("확정한 뒤 내용이 바뀐 페이지(다시 확인받기 전에는 바뀐 줄을 미확인으로 다룬다): "
                    + ", ".join(p.slug for p in s["drifted"][:8]))
