@@ -37,7 +37,7 @@ sh install.sh
 
 ```
 plugin/                      Claude Code 플러그인 (이름: changeling)
-├── hooks/hooks.json         훅 4개
+├── hooks/hooks.json         훅 5개
 ├── skills/                  스킬 14개
 ├── agents/                  서브에이전트 3개 (evaluator, reader, librarian)
 ├── scripts/changeling.py    두뇌 도구. 표준 라이브러리만 쓴다

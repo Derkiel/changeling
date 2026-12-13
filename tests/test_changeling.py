@@ -1799,6 +1799,21 @@ class ReachTest(Base):
         self.assertEqual([x["to"] for x in sent], [[self.BOOK + "#구현"], [self.BOOK + "#코드 리뷰"]])
         self.assertEqual(sent[0]["by"], {self.BOOK + "#구현": "구현"}, "무슨 말에 실렸는지 남긴다")
 
+    def test_a_subagent_gets_the_criteria_its_session_was_given(self):
+        """일을 서브에이전트에 맡겨도 그 세션에 실었던 기준이 서브에이전트에 실린다(SubagentStart 훅)."""
+        self.book()
+        self.assertEqual(self.context("subagent-start", {"session_id": "s1", "agent_id": "a1", "agent_type": "Explore"}), "",
+                         "실은 기준이 없는 세션의 서브에이전트에는 아무것도 싣지 않는다")
+        self.ask("s1", "배송 알림 기능을 구현해 줘")
+        ctx = self.context("subagent-start", {"session_id": "s1", "agent_id": "a2", "agent_type": "general-purpose"})
+        self.assertIn("이 일을 맡긴 세션이 지키는 회사 기준", ctx)
+        self.assertIn("proc-launch-review › 구현\n- 새 동작은 `ff_` 플래그 뒤에 두고 기본값을 끈다", ctx)
+        self.assertNotIn("코드 리뷰", ctx, "그 세션에 싣지 않은 기준은 싣지 않는다")
+        out = json.loads(self.hook("subagent-start", {"session_id": "s1", "agent_id": "a3", "agent_type": "Explore"}))
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SubagentStart")
+        self.assertEqual(self.context("subagent-start", {"session_id": "s9", "agent_id": "a4", "agent_type": "Explore"}), "",
+                         "다른 세션의 기준은 싣지 않는다")
+
     def test_a_review_request_after_a_pasted_diff_gets_the_criteria(self):
         """디프를 붙여 넣고 끝에 리뷰를 시켜도 그 일의 기준이 실린다. 요청의 앞 400자만 보던 때는 싣지 못했다."""
         self.book()

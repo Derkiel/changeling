@@ -87,7 +87,7 @@ ok "다시 설치해도 그대로"
 root=$(claude plugin list --json | python3 -c 'import json,sys; print([p.get("readFromFolder") or p["installPath"] for p in json.load(sys.stdin) if p["id"].startswith("changeling@")][0])')
 out=$(printf '%s' '{"source":"startup"}' | CHANGELING_CLAUDE=none "$root/bin/changeling" hook session-start)
 printf '%s' "$out" | python3 -c 'import json,sys,os; t=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; assert os.environ["CHANGELING_BRAIN"] in t and "changeling:work" in t, t[:200]' || fail "세션 시작 훅 출력이 이상하다"
-python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hooks"]; assert set(h)=={"SessionStart","UserPromptSubmit","PostToolUse","SessionEnd"}, h.keys()' "$root/hooks/hooks.json" || fail "훅 선언이 이상하다"
+python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["hooks"]; assert set(h)=={"SessionStart","UserPromptSubmit","PostToolUse","SubagentStart","SessionEnd"}, h.keys()' "$root/hooks/hooks.json" || fail "훅 선언이 이상하다"
 ok "설치된 훅 실행"
 
 # 4. 제거: 넣은 것만 사라지고 두뇌는 남는다

@@ -4184,7 +4184,7 @@ def cmd_assets(a):
         servers = []
     if servers:
         print(f"MCP\t사용자 설정\t{', '.join(servers)}")
-    for ev, label in (("SessionStart", "세션 시작"), ("UserPromptSubmit", "프롬프트 제출"), ("PostToolUse", "도구를 쓴 뒤"), ("SessionEnd", "세션 끝")):
+    for ev, label in (("SessionStart", "세션 시작"), ("UserPromptSubmit", "프롬프트 제출"), ("PostToolUse", "도구를 쓴 뒤"), ("SubagentStart", "서브에이전트 시작"), ("SessionEnd", "세션 끝")):
         who = [k for k, v in events.items() if ev in v]
         if who:
             print(f"겹침\t{label}\t{', '.join(who)}도 이 이벤트에 훅을 건다(키트의 훅과 함께 돈다)")
@@ -4971,6 +4971,16 @@ def run_hook(a):
                 tips.append("[changeling] " + g)
         if tips:
             emit("UserPromptSubmit", "\n".join(tips))
+    elif ev == "subagent-start":
+        # 요청 훅이 실은 기준은 주 세션의 대화에만 들어간다. 그 일을 서브에이전트에 맡기면(리뷰를 나눠 맡기기 등) 서브에이전트는
+        # 기준을 모른 채 일했다(GUIDE 19.6의 확인하지 못한 것). 이 세션에 이미 실었던 기준만 다시 싣는다. 새로 고르지 않는다:
+        # 서브에이전트 훅에는 맡긴 일의 글이 오지 않는다(공식 문서: agent_id, agent_type 뿐)
+        had = set(told(b, sid)) if sid else set()
+        again = [x for x in reach_all(b) if f"{x[0].rel}#{x[1]}" in had] if had else []
+        if again:
+            emit("SubagentStart", "[changeling] 이 일을 맡긴 세션이 지키는 회사 기준(확정된 프로세스가 나중에 보는 것이다. "
+                 "맡은 일이 이 가운데 어느 일에 해당하면 결과가 그 기준을 채우게 한다. 해당하지 않으면 무시한다):\n"
+                 + reach_text(again, LIMITS["reach_chars"]))
     elif ev == "post-skill":
         name = (data.get("tool_input") or {}).get("skill")
         if name:
@@ -5175,7 +5185,7 @@ def main(argv=None):
         fn=lambda a: print(Path(__file__).resolve().parent.parent))
     sub.add_parser("doctor", help="설치 상태 점검").set_defaults(fn=cmd_doctor)
     p = sub.add_parser("hook", help="Claude Code 훅 처리기")
-    p.add_argument("event", choices=["session-start", "prompt-submit", "post-skill", "session-end"])
+    p.add_argument("event", choices=["session-start", "prompt-submit", "post-skill", "subagent-start", "session-end"])
     p.set_defaults(fn=cmd_hook)
 
     a = ap.parse_args(argv)
