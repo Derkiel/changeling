@@ -934,6 +934,24 @@ class SkillsTest(Base):
         self.assertIn("feedback-style.md", out)
         self.assertIn("자동 메모리 1개", out)
 
+    def test_memories_follow_auto_memory_directory(self):
+        # 사용자 설정의 autoMemoryDirectory 로 옮긴 메모도 찾는다. 상대 경로는 Claude Code 가 받지 않으므로 보지 않는다
+        moved = self.tmp / "my-memory"
+        moved.mkdir()
+        (moved / "MEMORY.md").write_text("- 색인\n", encoding="utf-8")
+        (moved / "user-role.md").write_text("결제팀 백엔드\n", encoding="utf-8")
+        self.claude.mkdir(parents=True, exist_ok=True)
+        (self.claude / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(moved)}), encoding="utf-8")
+        out = self.changeling("memories").stdout
+        self.assertIn(str(moved / "user-role.md"), out)
+        self.assertIn("자동 메모리 1개", out)
+        (self.claude / "settings.json").write_text(json.dumps({"autoMemoryDirectory": "my-memory"}), encoding="utf-8")
+        self.assertIn("자동 메모리 0개", self.changeling("memories").stdout)
+        plan = self.changeling("adopt", "plan").stdout
+        self.assertNotIn("Claude Code 자동 메모리", plan)
+        (self.claude / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(moved)}), encoding="utf-8")
+        self.assertIn("Claude Code 자동 메모리", self.changeling("adopt", "plan").stdout)
+
 
 class DoctorTest(Base):
     def test_doctor_names_what_company_managed_settings_block(self):

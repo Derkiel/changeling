@@ -2121,12 +2121,24 @@ def cmd_skills(a):
         print("한 번도 안 쓴 자동 호출 스킬: " + (", ".join(unused) or "없음"))
 
 
+def auto_memory_files(cd=None):
+    """Claude Code 자동 메모리의 메모 파일(MEMORY.md 색인 포함). 기본 자리는 <설정 폴더>/projects/<프로젝트>/memory/ 이고,
+    사용자 설정의 autoMemoryDirectory 가 있으면 그 폴더에 쓴다(공식 문서 memory: 절대 경로나 ~/ 로 시작). 그 값을 보지 않으면
+    그렇게 설정한 사람의 메모를 하나도 찾지 못한다. 저장소마다의 .claude/settings*.json 에 둔 값은 여기서 알 수 없다."""
+    cd = cd or claude_dir()
+    found = set(cd.glob("projects/*/memory/*.md"))
+    where = settings_of(cd).get("autoMemoryDirectory")
+    if isinstance(where, str) and (where.startswith("~/") or os.path.isabs(where)):
+        found |= set(Path(where).expanduser().glob("*.md"))
+    return sorted(found)
+
+
 def cmd_memories(a):
     """Claude Code 프로젝트별 자동 메모리 가운데 마지막 통합 뒤에 바뀐 파일. 두뇌로 옮길 후보다."""
     b = need_brain()
     since = "" if a.all else state(b).get("last_dream", "")
     n = 0
-    for f in sorted(claude_dir().glob("projects/*/memory/*.md")):
+    for f in auto_memory_files():
         day = dt.date.fromtimestamp(f.stat().st_mtime).isoformat()
         if f.name != "MEMORY.md" and day >= since:
             print(f"{day}\t{f}")
@@ -4357,7 +4369,7 @@ def adopt_items(cd, b):
                                   "두뇌의 instructions.md 에 그대로 옮기고 이 자리에는 그것을 가져오는 한 줄만 둔다. 세션마다 실리는 양은 같다"),
                           "fp": fsha(md)})
     conf = settings_of(cd)
-    mem = sorted(f for f in cd.glob("projects/*/memory/*.md") if f.name != "MEMORY.md")
+    mem = [f for f in auto_memory_files(cd) if f.name != "MEMORY.md"]
     if mem and conf.get("autoMemoryEnabled") is not False:
         # 끄면 Claude Code 가 메모를 쓰지도 싣지도 않는다(공식 문서 env-vars). 그래서 정리가 마지막으로 통합한 뒤에 바뀐 메모가
         # 남아 있으면(changeling memories 와 같은 기준) 끄기를 권하지 않는다
