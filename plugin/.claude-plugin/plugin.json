@@ -2,7 +2,7 @@
   "name": "changeling",
   "displayName": "Changeling",
   "description": "프로젝트와 세션을 넘어 유지되는 두뇌(도메인 지식, 회사 프로세스, 작업 기억, 교훈)와 그것을 스스로 관리하는 훅·스킬 묶음",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": { "name": "changeling" },
   "keywords": ["memory", "knowledge-base", "process", "skills", "self-improvement"]
 }

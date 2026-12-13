@@ -28,7 +28,8 @@ try:
 except ImportError:  # Windows
     fcntl = None
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+BRAIN_SCHEMA = 1  # 두뇌의 폴더·파일 구조 판. 구조를 옮기는 변경을 넣을 때 올리고 MIGRATIONS 에 옮기는 함수를 더한다
 HOME = Path(os.environ.get("CHANGELING_HOME", "~/.changeling")).expanduser()
 CONFIG = HOME / "config.json"
 TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "brain"
@@ -492,9 +493,111 @@ def cmd_init(a):
     install_tool(b)
     if created:
         log(b, "init", f"두뇌 뼈대 파일 {created}개 생성")
+    if not tool_brain():  # 설치를 다시 돌리면(새 판) 손대지 않은 템플릿을 새 판으로 바꾼다
+        up = upgrade_brain(b)
+        if up["updated"]:
+            print(f"새 판으로 바꾼 템플릿 {len(up['updated'])}개: {', '.join(up['updated'])}")
+        if up["kept"]:
+            print(f"두뇌에서 고친 흔적이 있어 그대로 둔 템플릿 {len(up['kept'])}개(`changeling upgrade --check`로 본다)")
     refresh(b)
     print(f"두뇌 준비됨: {b} (새 파일 {created}개, 설정 {CONFIG})")
     print(settings_line())
+
+
+# ---------- 두뇌를 키트의 새 판에 맞추기 ----------
+
+# 쓰면서 채워지는 파일. 처음 그대로일 때만 새 판으로 바꾸고, 달라진 것은 알리지 않는다(다른 것이 당연하다)
+USER_OWNED = {"profile.md", "rules.md", "log.md", "evals/cases.md", "insights/watchlist.md", "skills/routes.md"}
+MIGRATIONS = []  # [(판 번호, 함수(b) → 바꾼 것 설명 목록)]. 판 번호는 BRAIN_SCHEMA 와 맞춘다
+
+
+def _vt(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v or "0"))[:3])
+
+
+def template_known():
+    """두뇌 템플릿 파일마다 지난 판들의 지문(sha256). tools/template_history.py 가 git 기록에서 만든다."""
+    f = Path(os.environ.get("CHANGELING_TEMPLATE_KNOWN") or TEMPLATE.parent / "brain.known.json")
+    try:
+        known = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return known if isinstance(known, dict) else {}
+
+
+def template_stamp():
+    h = hashlib.sha1(f"{VERSION} {BRAIN_SCHEMA}".encode())
+    for src in sorted(TEMPLATE.rglob("*")):
+        if src.is_file():
+            h.update(src.relative_to(TEMPLATE).as_posix().encode("utf-8") + b" " + src.read_bytes())
+    return h.hexdigest()
+
+
+def upgrade_brain(b, check=False):
+    """두뇌를 이 판의 키트에 맞춘다. init 은 있는 파일을 건드리지 않아, 템플릿(절차 글, 폴더 README, _schema.md)이 바뀌어도
+    이미 만든 두뇌에는 들어가지 않았다. 두뇌의 파일이 템플릿의 지난 판과 바이트까지 같으면(아무도 손대지 않았으면) 새 판으로 바꾸고,
+    고친 흔적이 있으면 그대로 두고 알린다. 없는 파일은 만든다. 더 새 판의 키트가 맞춘 두뇌면 아무것도 바꾸지 않는다.
+    돌려주는 값: {"updated": [...], "added": [...], "kept": [...], "migrated": [...], "newer": 판 또는 None}"""
+    st = state(b)
+    res = {"updated": [], "added": [], "kept": [], "migrated": [], "newer": None}
+    if _vt(st.get("kit_version")) > _vt(VERSION) or int(st.get("schema", 0) or 0) > BRAIN_SCHEMA:
+        res["newer"] = st.get("kit_version")
+        return res
+    known = template_known()
+    for src in sorted(TEMPLATE.rglob("*")):
+        if not src.is_file():
+            continue
+        rel = src.relative_to(TEMPLATE).as_posix()
+        dst = b / rel
+        if dst.exists():
+            have = hashlib.sha256(dst.read_bytes()).hexdigest()
+            if have == hashlib.sha256(src.read_bytes()).hexdigest():
+                continue
+            if have not in (known.get(rel) or []):
+                if known.get(rel) and rel not in USER_OWNED:  # 키트가 바꾼 적이 있는 파일을 두뇌에서도 고쳤다
+                    res["kept"].append(rel)
+                continue
+            res["updated"].append(rel)
+        else:
+            res["added"].append(rel)
+        if not check:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+    have = int(st.get("schema", 0) or 0)
+    for n, fn in MIGRATIONS:
+        if have < n:
+            res["migrated"] += [f"{n}: {x}" for x in (fn(b) if not check else ["(바꿀 예정)"])]
+    if not check:
+        state(b, {"kit_version": VERSION, "schema": BRAIN_SCHEMA, "template_stamp": template_stamp(),
+                  "template_kept": res["kept"] or None})
+        changed = res["updated"] + res["added"]
+        if changed or res["migrated"]:
+            log(b, "upgrade", f"키트 {VERSION}: 템플릿 {len(changed)}개를 새 판으로" + (f"({', '.join(changed[:6])})" if changed else "")
+                + (f", 구조 {len(res['migrated'])}건" if res["migrated"] else ""))
+    return res
+
+
+def cmd_upgrade(a):
+    b = need_brain()
+    if os.environ.get("CHANGELING_CHILD") and not a.check:
+        sys.exit("changeling: 뒤에서 도는 세션은 두뇌를 새 판에 맞추지 않습니다(--check 만 된다).")
+    r = upgrade_brain(b, check=a.check)
+    if r["newer"]:
+        print(f"이 두뇌는 더 새 판의 키트({r['newer']})가 맞췄습니다. 지금 도는 키트는 {VERSION}이라 아무것도 바꾸지 않았습니다. "
+              "설치를 갱신하세요(sh install.sh).")
+        return
+    verb = "바꿀" if a.check else "바꾼"
+    for label, key in ((f"새 판으로 {verb} 템플릿", "updated"), ("새로 " + ("만들" if a.check else "만든") + " 파일", "added"),
+                       ("구조 변경", "migrated")):
+        if r[key]:
+            print(f"{label}: " + ", ".join(r[key]))
+    if r["kept"]:
+        print("템플릿이 바뀌었지만 두뇌에서 고친 흔적이 있어 그대로 둔 파일: " + ", ".join(r["kept"])
+              + f"\n  새 판은 {TEMPLATE}/<파일>에 있다. 견주어 필요한 줄만 옮긴다.")
+    if not any(r[k] for k in ("updated", "added", "migrated", "kept")):
+        print(f"두뇌가 키트 {VERSION}(두뇌 형식 {BRAIN_SCHEMA}판)에 맞습니다.")
+    elif not a.check:
+        refresh(b)
 
 
 # ---------- 두뇌 안의 도구 사본 (훅이 없는 곳: Claude 프로젝트, 다른 AI 도구) ----------
@@ -2508,6 +2611,13 @@ def cmd_doctor(a):
     b = brain()
     line((b / "_schema.md").exists(), f"두뇌 {b}" + ("" if (b / "_schema.md").exists() else " 없음 → changeling init"))
     line(CONFIG.exists(), f"설정 {CONFIG}", critical=False)
+    if (b / "_schema.md").exists():
+        bst = state(b)
+        newer = _vt(bst.get("kit_version")) > _vt(VERSION) or int(bst.get("schema", 0) or 0) > BRAIN_SCHEMA
+        line(not newer, f"키트 {VERSION}, 두뇌 형식 {BRAIN_SCHEMA}판" + (
+            f" (이 두뇌는 더 새 판 {bst.get('kit_version')}이 맞췄다 → 설치를 갱신한다)" if newer else
+            f" (템플릿을 고쳐 새 판을 받지 않은 파일 {len(bst['template_kept'])}개 → changeling upgrade --check)"
+            if bst.get("template_kept") else ""), critical=False)
     if (b / "_schema.md").exists() and not tool_brain():
         t = b / ".changeling" / "tool" / "scripts" / "changeling.py"
         line(t.exists() or cfg().get("brain_tool") is False,
@@ -5108,6 +5218,9 @@ def run_hook(a):
                     write_precommit(b)
             with contextlib.suppress(Exception):  # 두뇌 안의 도구 사본을 지금 판에 맞춘다(바뀐 것이 없으면 파일 목록만 본다)
                 install_tool(b)
+            with contextlib.suppress(Exception):  # 플러그인만 갱신된 경우(설치 스크립트를 다시 돌리지 않음)에도 템플릿을 새 판에 맞춘다
+                if state(b).get("template_stamp") != template_stamp():
+                    upgrade_brain(b)
             q = read_jsonl(b / ".changeling" / "queue.jsonl")
             if any(not digest_path(b, e).exists() and transcript_of(e) for e in q):
                 spawn(["queue", "digest"])
@@ -5352,6 +5465,9 @@ def main(argv=None):
     p.add_argument("--show", metavar="경로", help="설정 폴더 안의 .md 파일 하나를 출력한다")
     p.set_defaults(fn=cmd_assets)
     sub.add_parser("context", help="세션 시작 글을 출력한다 (훅이 돌지 않는 곳: Claude 프로젝트, 다른 AI 도구)").set_defaults(fn=cmd_context)
+    p = sub.add_parser("upgrade", help="두뇌를 이 판의 키트에 맞춘다: 손대지 않은 템플릿을 새 판으로, 없는 파일을 만든다")
+    p.add_argument("--check", action="store_true", help="바꾸지 않고 무엇을 바꿀지만 본다")
+    p.set_defaults(fn=cmd_upgrade)
     p = sub.add_parser("project", help="Claude 프로젝트에서 두뇌를 쓰는 법과 두뇌 안의 도구 사본")
     p.add_argument("--off", action="store_true", help="두뇌 안의 도구 사본을 지우고 다시 만들지 않는다")
     p.set_defaults(fn=cmd_project)
