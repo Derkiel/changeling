@@ -37,7 +37,7 @@ sh install.sh
 
 ```
 plugin/                      Claude Code 플러그인 (이름: changeling)
-├── hooks/hooks.json         훅 4개
+├── hooks/hooks.json         훅 5개
 ├── skills/                  스킬 14개
 ├── agents/                  서브에이전트 3개 (evaluator, reader, librarian)
 ├── scripts/changeling.py    두뇌 도구. 표준 라이브러리만 쓴다
@@ -53,7 +53,8 @@ plugin/                      Claude Code 플러그인 (이름: changeling)
 ├── bin/changeling           실행기
 └── templates/brain/         두뇌 폴더의 뼈대
 view/                        작업 현황 패널 (이름: changeling-view)
-install.sh, uninstall.sh
+install.sh, uninstall.sh       설치(키트를 ~/.changeling/kit 에 복사해 거기서 돈다), 제거
+dev.sh                       개발 모드: 고치는 중인 플러그인을 임시 두뇌로 띄운다
 tests/                       단위 테스트, 설치 테스트, 실제 세션 점검, 의미 검색 점검, 코드 지도 점검
 references/                  참고자료 카드와 조사 노트
 tools/refs_index.py          참고자료 색인 생성

@@ -167,6 +167,15 @@ FM_RE = re.compile(r"\A---\n(.*?)\n---\n?", re.S)
 
 # ---------- 공통 ----------
 
+def tool_brain():
+    """이 도구가 두뇌 안의 사본(<두뇌>/.changeling/tool/scripts/)에서 돌고 있으면 그 두뇌. 아니면 None.
+    Claude 프로젝트의 폴더 접근처럼 두뇌 폴더만 열린 곳에서는 ~/.changeling 의 설정이 없으므로, 사본이 놓인 두뇌를 쓴다."""
+    root = Path(__file__).resolve().parent.parent
+    if root.name == "tool" and root.parent.name == ".changeling" and (root.parent.parent / "_schema.md").exists():
+        return root.parent.parent
+    return None
+
+
 def cfg():
     c = dict(DEFAULTS)
     if CONFIG.exists():
@@ -176,6 +185,8 @@ def cfg():
             sys.exit(f"changeling: 설정 파일을 읽을 수 없습니다: {CONFIG} ({e})")
     if os.environ.get("CHANGELING_BRAIN"):
         c["brain"] = os.environ["CHANGELING_BRAIN"]
+    elif tool_brain():
+        c["brain"] = str(tool_brain())
     return c
 
 
@@ -467,7 +478,8 @@ def cmd_init(a):
     HOME.mkdir(parents=True, exist_ok=True)
     saved = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
     saved["brain"] = str(b)
-    saved["cli"] = str(Path(__file__).resolve())
+    if not tool_brain():  # 두뇌 안의 사본은 예약 실행이 부를 자리가 아니다
+        saved["cli"] = str(Path(__file__).resolve())
     for k in ("auto_dream", "prefix"):
         if getattr(a, k, None):
             saved[k] = getattr(a, k)
@@ -477,11 +489,111 @@ def cmd_init(a):
     if shutil.which("git") and not (b / ".git").exists():
         subprocess.run(["git", "init", "-q"], cwd=b, check=False)
     write_precommit(b)
+    install_tool(b)
     if created:
         log(b, "init", f"두뇌 뼈대 파일 {created}개 생성")
     refresh(b)
     print(f"두뇌 준비됨: {b} (새 파일 {created}개, 설정 {CONFIG})")
     print(settings_line())
+
+
+# ---------- 두뇌 안의 도구 사본 (훅이 없는 곳: Claude 프로젝트, 다른 AI 도구) ----------
+
+TOOL_SKIP = shutil.ignore_patterns("__pycache__", "*.pyc", "eval")
+
+
+def tool_stamp(root):
+    """도구 사본이 낡았는지 가리는 지문. 파일 목록과 크기, 고친 시각만 본다(내용은 읽지 않아 세션 시작에 부담이 없다)."""
+    h = hashlib.sha1(VERSION.encode())
+    for f in sorted(root.rglob("*")):
+        rel = f.relative_to(root).parts
+        if f.is_file() and "__pycache__" not in rel and rel[0] != "eval" and not f.name.endswith(".pyc"):
+            st = f.stat()
+            h.update(f"{'/'.join(rel)} {st.st_size} {st.st_mtime_ns}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def install_tool(b):
+    """두뇌 안에 도구와 스킬 절차의 사본을 둔다(<두뇌>/.changeling/tool, git 에는 들어가지 않는다).
+    두뇌 폴더 하나만 열리는 곳(Claude 프로젝트의 폴더 접근, 다른 AI 도구)에서도 도구를 돌리고 절차를 읽게 한다.
+    바뀐 것이 없으면 아무것도 하지 않는다. `changeling project --off` 로 껐으면 만들지 않는다. 만들었으면 True."""
+    if tool_brain() or cfg().get("brain_tool") is False or not (b / "_schema.md").exists():
+        return False
+    root = Path(__file__).resolve().parent.parent
+    dst = b / ".changeling" / "tool"
+    stamp = tool_stamp(root)
+    with contextlib.suppress(OSError):
+        if (dst / ".stamp").read_text(encoding="utf-8") == stamp:
+            return False
+    new, old = dst.with_name("tool.new"), dst.with_name("tool.old")
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.rmtree(old, ignore_errors=True)
+    shutil.copytree(root, new, ignore=TOOL_SKIP)
+    (new / ".stamp").write_text(stamp, encoding="utf-8")
+    if dst.exists():
+        dst.rename(old)
+    new.rename(dst)
+    shutil.rmtree(old, ignore_errors=True)
+    return True
+
+
+def set_config(**kv):
+    HOME.mkdir(parents=True, exist_ok=True)
+    saved = json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+    saved.update(kv)
+    write_atomic(CONFIG, json.dumps(saved, ensure_ascii=False, indent=1))
+
+
+PROJECT_GUIDE = """이 프로젝트는 changeling 두뇌를 쓴다. 두뇌는 사용자 컴퓨터의 {brain} 폴더다(프로젝트에 연결한 기기 폴더).
+- 세션 시작 글에 [changeling] 지침이 이미 있으면(사용자 컴퓨터에서 도는 Remote Control 세션) 아래는 건너뛰고 그 지침을 따른다.
+- 그렇지 않으면 일을 시작하기 전에 기기 셸에서 다음을 돌리고, 나온 글을 세션 시작 지침으로 따른다:
+  python3 "$HOME/mnt/{name}/.changeling/tool/scripts/changeling.py" context
+- 그 글의 `changeling <명령>`은 `python3 "$HOME/mnt/{name}/.changeling/tool/scripts/changeling.py" <명령>`으로 돌린다.
+- `changeling:<이름>` 절차는 `$HOME/mnt/{name}/.changeling/tool/skills/<이름>/SKILL.md`를 읽어 따른다.
+- 이 환경에서는 두뇌를 git 커밋하지 않는다(파일을 지울 수 없어 git 잠금 파일이 남는다). 고친 내용은 사용자 컴퓨터의 다음 정리가 커밋한다.
+- 회사 지식, 플레이북, 교훈은 두뇌가 원본이다. 프로젝트 메모리에는 이 프로젝트의 진행과 결정만 적고, 회사 전반에 쓰일 것(용어, 규정, 다른 팀의 방식)은 두뇌의 inbox/에 파일로 넣는다.
+- 사용자가 실수를 지적하면 고친 뒤 `changeling correction "<사용자 말 그대로>" --context "<하던 일>" --where "<프로젝트 이름>"`으로 남긴다. 두뇌 폴더가 보이지 않는 스레드는 프로젝트 메모리의 changeling-inbox.md에 그 말을 그대로 적어 두고, 두뇌가 보이는 스레드가 이 명령으로 옮긴 뒤 그 줄을 지운다."""
+
+PROJECT_PREFACE = """[changeling] 지금 두뇌 안의 도구 사본으로 돌고 있다(훅이 없는 곳: Claude 프로젝트의 폴더 접근, 다른 AI 도구).
+- 아래 글의 `changeling <명령>`은 `python3 {script} <명령>`으로 돌린다.
+- `changeling:<이름>` 절차는 Skill 도구로 부를 수 없다. `{skills}/<이름>/SKILL.md`를 읽어 그대로 따른다. 서브에이전트 절차는 `{agents}/<이름>.md`에 있다.
+- 세션이 끝날 때의 자동 정리와 사용자 지적 감지는 돌지 않는다. 사용자가 고쳐 준 것은 고친 뒤 `changeling correction "<사용자 말 그대로>" --context "<하던 일>"`로 남긴다. 사용자 컴퓨터의 다음 정리가 교훈과 시험 문제로 만든다.
+- 파일을 지울 수 없는 곳이면 git 커밋은 건너뛴다(`changeling commit`이 알려 준다). 사용자 컴퓨터의 다음 정리가 커밋한다.
+"""
+
+
+def cmd_context(a):
+    """세션 시작 훅이 싣는 글을 출력한다. 훅이 돌지 않는 곳에서 세션을 시작할 때 이것을 읽게 한다."""
+    b = need_brain()
+    out = session_start_text(b, {"source": "startup"})
+    if tool_brain():
+        root = Path(__file__).resolve().parent.parent
+        out = PROJECT_PREFACE.format(script=Path(__file__).resolve(), skills=root / "skills", agents=root / "agents") + "\n" + out
+    print(out)
+
+
+def cmd_project(a):
+    """Claude 프로젝트에서 두뇌를 쓰는 법을 보여 주고, 두뇌 안의 도구 사본을 새로 맞춘다. --off 는 사본을 지우고 다시 만들지 않는다."""
+    b = need_brain()
+    dst = b / ".changeling" / "tool"
+    if a.off:
+        if tool_brain():
+            sys.exit("changeling: 두뇌 안의 사본으로는 끌 수 없습니다. 원래 설치된 도구로 돌립니다.")
+        shutil.rmtree(dst, ignore_errors=True)
+        set_config(brain_tool=False)
+        print(f"두뇌 안의 도구 사본을 지웠고 다시 만들지 않습니다: {dst}")
+        return
+    if not tool_brain():
+        if cfg().get("brain_tool") is False:
+            set_config(brain_tool=True)
+        install_tool(b)
+    print("Claude 프로젝트에서 이 두뇌를 쓰려면:\n")
+    print(f"1. 프로젝트에 기기 폴더로 두뇌 폴더를 연결한다: {b}")
+    print("   (Remote Control 로 여는 세션은 이 컴퓨터의 Claude Code 라서 훅이 그대로 돈다. 연결만 하면 된다.)")
+    print("2. 프로젝트 지침에 아래를 붙여 넣는다:\n")
+    print(PROJECT_GUIDE.format(brain=b, name=b.name))
+    print(f"\n도구 사본: {dst} ({'있음' if (dst / 'scripts' / 'changeling.py').exists() else '없음'})")
+    print("클라우드에서만 도는 세션(기기 폴더 없이)은 두뇌에 닿지 않는다.")
 
 
 # ---------- 색인·현황 ----------
@@ -1445,10 +1557,24 @@ def secret_errors(b):
     return lint(b, secrets_only=True)[0] if mine else errs
 
 
+def deletable(d):
+    """이 폴더에서 파일을 지울 수 있는가. Claude 프로젝트의 폴더 접근처럼 지우기가 막힌 곳에서 git 이 쓰기를 하면
+    잠금 파일(.git/index.lock)을 지우지 못하고 남겨, 원래 컴퓨터에서도 그 뒤의 커밋이 모두 실패한다.
+    시험 파일은 이름이 하나뿐이라, 지우지 못해도 하나만 남고 지울 수 있는 곳에서 다음에 돌 때 사라진다."""
+    p = Path(d) / "changeling-probe"
+    try:
+        p.write_bytes(b"")
+        p.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def snapshot(b, message):
     """바뀐 것이 있으면 커밋 하나로 남긴다. 뒤에서 도는 실행 하나가 커밋 하나가 되어, 무엇을 바꿨는지 보고 되돌릴 수 있다.
-    비밀값이 남아 있거나 git 저장소가 아니면 아무것도 하지 않는다. 비밀값 때문에 멈췄으면 그 파일을 적어 두고 세션 시작 글이 알린다."""
-    if not (b / ".git").exists() or not shutil.which("git"):
+    비밀값이 남아 있거나 git 저장소가 아니면 아무것도 하지 않는다. 비밀값 때문에 멈췄으면 그 파일을 적어 두고 세션 시작 글이 알린다.
+    파일을 지울 수 없는 곳(Claude 프로젝트의 폴더 접근)에서도 하지 않는다(deletable)."""
+    if not (b / ".git").exists() or not shutil.which("git") or not deletable(b / ".git"):
         return False
     errs = secret_errors(b)
     if errs or state(b).get("commit_blocked"):
@@ -1484,6 +1610,10 @@ def cmd_commit(a):
         state(b, {"commit_blocked": []})
     if not (b / ".git").exists():
         sys.exit("changeling: 두뇌가 git 저장소가 아닙니다 (git init 필요).")
+    if not deletable(b / ".git"):
+        print("이 환경에서는 파일을 지울 수 없어 커밋하지 않았습니다(git 이 잠금 파일을 남겨 이후 커밋이 모두 막힙니다). "
+              "고친 내용은 그대로 있고, 두뇌가 있는 컴퓨터의 다음 정리나 커밋에 함께 들어갑니다.")
+        return
     refresh(b)
     git(b, "add", "-A")
     if git(b, "diff", "--cached", "--quiet").returncode == 0:
@@ -1620,6 +1750,13 @@ def digest_path(b, e):
     return b / "sources" / "raw" / "sessions" / f"{e.get('session_id')}.md"
 
 
+def transcript_of(e):
+    """대기 줄의 세션 기록 파일. 없거나 지워졌으면 None. 훅 없이 남긴 교정(`changeling correction`)에는 기록이 없다.
+    빈 문자열을 그대로 Path 로 만들면 지금 폴더('.')가 되어 '있는 기록'으로 읽힌다."""
+    t = e.get("transcript_path") or ""
+    return Path(t) if t and Path(t).is_file() else None
+
+
 def recent_sessions(b, days=4, skip=None, words=""):
     """최근 세션 발췌본: [(시작, 끝, 폴더, 첫 요청, 경로)], 최근 것부터. 어제 한 일(스크럼, 싱크업), 장애 타임라인(포스트모템),
     하던 일은 이 기록에 있는데, 발췌본은 검색 대상이 아니어서 세션이 그런 세션이 있었는지조차 몰랐다(2026-12-13 실제 세션:
@@ -1697,11 +1834,12 @@ def cmd_queue(a):
     if a.action == "list":
         facts = routing(b)
         for e in q:
-            tp = Path(e.get("transcript_path", ""))
-            kb = tp.stat().st_size // 1024 if tp.exists() else -1
+            tp = transcript_of(e)
+            kb = tp.stat().st_size // 1024 if tp else -1
             dg = digest_path(b, e)
             miss = unsuggested(b, e.get("session_id"), facts)  # 작은 세션이어도 이것은 배울 거리다
-            note = ("발췌본 있음" if dg.exists() else "발췌본 없음") + ("" if kb >= 0 else ", 원본 삭제됨") \
+            note = ("발췌본 있음" if dg.exists() else "발췌본 없음") \
+                + ("" if tp else ", 훅 없이 남긴 교정" if e.get("reason") == "manual" else ", 원본 삭제됨") \
                 + (", 작음: 건너뛰어도 됨" if 0 <= kb < 20 and not miss else "") \
                 + (f", 제안 없이 쓴 스킬: {', '.join(miss)}" if miss else "")
             print(f"{e.get('session_id')}\t{e.get('ts', '')[:16]}\t{kb}KB\t{e.get('cwd', '')}\t{note}")
@@ -1729,8 +1867,8 @@ def cmd_queue(a):
     if a.action == "digest":
         # Claude Code는 세션 기록을 일정 기간 뒤 지운다. 원본 근거를 남기려면 두뇌 쪽에 발췌본을 둬야 한다.
         for e in q:
-            tp, dst = Path(e.get("transcript_path", "")), digest_path(b, e)
-            if (a.session_id and e.get("session_id") != a.session_id) or not tp.exists():
+            tp, dst = transcript_of(e), digest_path(b, e)
+            if (a.session_id and e.get("session_id") != a.session_id) or not tp:
                 continue
             if not a.session_id and dst.exists() and dst.stat().st_mtime >= tp.stat().st_mtime:
                 continue
@@ -1753,6 +1891,43 @@ def cmd_queue(a):
     if not rest:
         state(b, {"last_dream": today()})
     print(f"{a.session_id}: {a.action} (남은 대기 {len(rest)}개)")
+
+
+def cmd_correction(a):
+    """훅이 돌지 않는 곳에서 받은 교정을 남긴다. Claude Projects의 클라우드 스레드와 폴더 접근 스레드는 이 컴퓨터의 Claude Code를
+    거치지 않아 UserPromptSubmit·SessionEnd 훅이 없고, 대화 기록도 이 컴퓨터에 남지 않는다. 그래서 그곳에서 받은 지적은
+    교훈도 시험 문제도 되지 못했다. 사용자 말을 발췌본 형식으로 남기고 교정 신호와 정리 대기에 올리면, 뒤 정리가 훅으로 잡은
+    교정과 같은 절차(retro)를 밟는다."""
+    b = need_brain()
+    if os.environ.get("CHANGELING_CHILD"):
+        # 뒤에서 도는 세션이 '사용자 말'을 지어 넣으면 확정(promote --by user)과 시험 문제의 근거가 된다
+        sys.exit("changeling: 교정은 사람이 있는 세션에서만 남깁니다(뒤에서 도는 세션에서는 하지 않습니다).")
+    said = nfc(" ".join(a.said)).strip()
+    if len(_norm(said)) < 6:
+        sys.exit("changeling: 사용자가 한 말을 그대로 적어 주세요(여섯 글자 이상).")
+    ts = now()
+    sid = "manual-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    where = _flat(a.where or "", 200)
+    body = [f"# 세션 발췌본\n\n- 세션: {sid}\n- 기간: {ts} ~ {ts}\n- 폴더: {where}\n"
+            "- 출처: 훅 없이 남긴 교정(`changeling correction`). 사용자 말은 세션이 옮겨 적은 것이다\n",
+            f"\n### 사용자 {ts}\n{redact(said, pii=True)}"]
+    if a.context:
+        body.append(f"\n### AI {ts}\n하던 일: {redact(nfc(a.context).strip(), pii=True)}")
+    if a.fixed:
+        body.append(f"\n### AI {ts}\n고친 것: {redact(nfc(a.fixed).strip(), pii=True)}")
+    dst = digest_path(b, {"session_id": sid})
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text("\n".join(body) + "\n", encoding="utf-8")
+    with locked(b):
+        append_line(b / ".changeling" / "signals.jsonl", {"ts": ts, "session_id": sid, "kind": "correction",
+                                                           "text": redact(_flat(said, 300), pii=True), "via": "manual"})
+        append_line(b / ".changeling" / "queue.jsonl", {"ts": ts, "session_id": sid, "transcript_path": "",
+                                                         "cwd": where, "reason": "manual"})
+    log(b, "correction", f"훅 없이 남긴 교정 {sid}" + (f" ({where})" if where else ""))
+    write_view(b)
+    # 뒤 정리를 여기서 띄우지 않는다. 폴더 접근 스레드에서는 이 명령이 Claude Code가 없는 VM에서 돈다.
+    # 교정이 든 대기는 다음 예약 실행(15분)이나 다음 세션 시작이 바로 정리한다(due)
+    print(f"교정을 남겼습니다: {dst}\n다음 정리(예약 실행이나 다음 세션 시작)가 교훈과 시험 문제로 만듭니다.")
 
 
 # ---------- 스킬 목록 ----------
@@ -1824,10 +1999,20 @@ def plugin_paths(cd):
     """설치된 플러그인마다 {이름@마켓플레이스: 설치 폴더}."""
     paths = {}
     ip = cd / "plugins" / "installed_plugins.json"
+    try:  # 폴더에서 더한 마켓플레이스의 플러그인은 캐시가 아니라 그 폴더에서 바로 읽힌다(설치할 때의 캐시 사본은 낡는다)
+        local = {k: Path(v["installLocation"]) for k, v in json.loads(
+            (cd / "plugins" / "known_marketplaces.json").read_text(encoding="utf-8")).items()
+            if (v.get("source") or {}).get("source") == "directory" and v.get("installLocation")}
+    except (OSError, ValueError, AttributeError, TypeError):
+        local = {}
     try:
         for key, entries in json.loads(ip.read_text(encoding="utf-8")).get("plugins", {}).items():
             for e in entries if isinstance(entries, list) else [entries]:
-                if e.get("installPath"):
+                rel = (e.get("entryDeclarations") or {}).get("relativeSource")
+                market = key.split("@", 1)[-1]
+                if rel and market in local and (local[market] / rel).is_dir():
+                    paths[key] = (local[market] / rel).resolve()
+                elif e.get("installPath"):
                     paths[key] = Path(e["installPath"])
     except (OSError, ValueError, AttributeError):
         cache = cd / "plugins" / "cache"  # 설치 기록이 없으면 캐시 폴더에서 가장 최근 판을 본다
@@ -2311,6 +2496,11 @@ def cmd_doctor(a):
     b = brain()
     line((b / "_schema.md").exists(), f"두뇌 {b}" + ("" if (b / "_schema.md").exists() else " 없음 → changeling init"))
     line(CONFIG.exists(), f"설정 {CONFIG}", critical=False)
+    if (b / "_schema.md").exists() and not tool_brain():
+        t = b / ".changeling" / "tool" / "scripts" / "changeling.py"
+        line(t.exists() or cfg().get("brain_tool") is False,
+             f"두뇌 안의 도구 사본 (Claude 프로젝트용): {'있음' if t.exists() else '끔' if cfg().get('brain_tool') is False else '없음 → changeling project'}",
+             critical=False)
     cd = claude_dir()
     user = {}
     if (cd / "settings.json").exists():
@@ -3097,8 +3287,8 @@ def run_child(b, c, kind, prompt, cwd, tools, allow, deny, why, minutes, block_r
 
 def run_maintain(b, c, why):
     for e in read_jsonl(b / ".changeling" / "queue.jsonl"):  # 발췌본을 먼저 만들어 둔다
-        tp, dst = Path(e.get("transcript_path", "")), digest_path(b, e)
-        if tp.exists() and not dst.exists():
+        tp, dst = transcript_of(e), digest_path(b, e)
+        if tp and not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(digest(tp), encoding="utf-8")
     routine_usage(b)
@@ -3994,7 +4184,7 @@ def cmd_assets(a):
         servers = []
     if servers:
         print(f"MCP\t사용자 설정\t{', '.join(servers)}")
-    for ev, label in (("SessionStart", "세션 시작"), ("UserPromptSubmit", "프롬프트 제출"), ("PostToolUse", "도구를 쓴 뒤"), ("SessionEnd", "세션 끝")):
+    for ev, label in (("SessionStart", "세션 시작"), ("UserPromptSubmit", "프롬프트 제출"), ("PostToolUse", "도구를 쓴 뒤"), ("SubagentStart", "서브에이전트 시작"), ("SessionEnd", "세션 끝")):
         who = [k for k, v in events.items() if ev in v]
         if who:
             print(f"겹침\t{label}\t{', '.join(who)}도 이 이벤트에 훅을 건다(키트의 훅과 함께 돈다)")
@@ -4747,8 +4937,10 @@ def run_hook(a):
                 write_atomic(CONFIG, json.dumps(saved, ensure_ascii=False, indent=1))
                 if moved:
                     write_precommit(b)
+            with contextlib.suppress(Exception):  # 두뇌 안의 도구 사본을 지금 판에 맞춘다(바뀐 것이 없으면 파일 목록만 본다)
+                install_tool(b)
             q = read_jsonl(b / ".changeling" / "queue.jsonl")
-            if any(not digest_path(b, e).exists() and Path(e.get("transcript_path", "")).exists() for e in q):
+            if any(not digest_path(b, e).exists() and transcript_of(e) for e in q):
                 spawn(["queue", "digest"])
             spawn(["maintain"])  # 밀린 정리가 있으면 뒤에서 돈다. 없거나 꺼져 있으면 바로 끝난다
             with contextlib.suppress(Exception):  # 의미 검색 서버를 미리 띄운다(모델을 올리는 3~13초를 첫 요청 전에 끝낸다)
@@ -4779,6 +4971,16 @@ def run_hook(a):
                 tips.append("[changeling] " + g)
         if tips:
             emit("UserPromptSubmit", "\n".join(tips))
+    elif ev == "subagent-start":
+        # 요청 훅이 실은 기준은 주 세션의 대화에만 들어간다. 그 일을 서브에이전트에 맡기면(리뷰를 나눠 맡기기 등) 서브에이전트는
+        # 기준을 모른 채 일했다(GUIDE 19.6의 확인하지 못한 것). 이 세션에 이미 실었던 기준만 다시 싣는다. 새로 고르지 않는다:
+        # 서브에이전트 훅에는 맡긴 일의 글이 오지 않는다(공식 문서: agent_id, agent_type 뿐)
+        had = set(told(b, sid)) if sid else set()
+        again = [x for x in reach_all(b) if f"{x[0].rel}#{x[1]}" in had] if had else []
+        if again:
+            emit("SubagentStart", "[changeling] 이 일을 맡긴 세션이 지키는 회사 기준(확정된 프로세스가 나중에 보는 것이다. "
+                 "맡은 일이 이 가운데 어느 일에 해당하면 결과가 그 기준을 채우게 한다. 해당하지 않으면 무시한다):\n"
+                 + reach_text(again, LIMITS["reach_chars"]))
     elif ev == "post-skill":
         name = (data.get("tool_input") or {}).get("skill")
         if name:
@@ -4878,6 +5080,12 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=30, help="backfill: 한 번에 넣을 세션 수")
     p.add_argument("--days", type=int, default=0, help="backfill: 최근 며칠 것만 (0은 전부)")
     p.set_defaults(fn=cmd_queue)
+    p = sub.add_parser("correction", help="훅이 없는 곳(Claude Projects 스레드 등)에서 받은 교정을 남기기")
+    p.add_argument("said", nargs="+", help="사용자가 한 말 그대로")
+    p.add_argument("--context", help="무엇을 하다가 지적받았나")
+    p.add_argument("--fixed", help="그 자리에서 무엇을 고쳤나")
+    p.add_argument("--where", help="어디서 받았나(예: Claude 프로젝트 이름, 스레드 제목)")
+    p.set_defaults(fn=cmd_correction)
     p = sub.add_parser("search", help="두뇌에서 찾기 (띄어쓰기·조사가 달라도 찾는다)")
     p.add_argument("query", nargs="+")
     p.add_argument("--limit", type=int, default=5)
@@ -4969,11 +5177,15 @@ def main(argv=None):
     p = sub.add_parser("assets", help="이 컴퓨터의 Claude Code 에 이미 있는 지침·스킬·에이전트·명령 목록")
     p.add_argument("--show", metavar="경로", help="설정 폴더 안의 .md 파일 하나를 출력한다")
     p.set_defaults(fn=cmd_assets)
+    sub.add_parser("context", help="세션 시작 글을 출력한다 (훅이 돌지 않는 곳: Claude 프로젝트, 다른 AI 도구)").set_defaults(fn=cmd_context)
+    p = sub.add_parser("project", help="Claude 프로젝트에서 두뇌를 쓰는 법과 두뇌 안의 도구 사본")
+    p.add_argument("--off", action="store_true", help="두뇌 안의 도구 사본을 지우고 다시 만들지 않는다")
+    p.set_defaults(fn=cmd_project)
     sub.add_parser("root", help="플러그인 폴더 경로").set_defaults(
         fn=lambda a: print(Path(__file__).resolve().parent.parent))
     sub.add_parser("doctor", help="설치 상태 점검").set_defaults(fn=cmd_doctor)
     p = sub.add_parser("hook", help="Claude Code 훅 처리기")
-    p.add_argument("event", choices=["session-start", "prompt-submit", "post-skill", "session-end"])
+    p.add_argument("event", choices=["session-start", "prompt-submit", "post-skill", "subagent-start", "session-end"])
     p.set_defaults(fn=cmd_hook)
 
     a = ap.parse_args(argv)

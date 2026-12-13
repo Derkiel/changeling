@@ -16,6 +16,10 @@
 #   ./install.sh --auto-dream nudge     세션 뒤 정리 방식: auto(기본, 뒤에서 알아서) | nudge(알리기만) | off
 #   ./install.sh --mode skills-dir      마켓플레이스가 막힌 환경: Claude 설정 폴더의 skills/changeling 에 복사한다
 #   ./install.sh --mode brain-only      Claude Code 없이 두뇌만 만든다 (다른 AI 도구에서 쓸 때)
+#   ./install.sh --live                 키트를 복사하지 않고 이 폴더를 그대로 쓴다 (고친 것이 다음 세션부터 모든 세션에 실린다)
+#
+# 키트는 ~/.changeling/kit 에 복사해 두고 거기서 돈다. 이 폴더를 고치거나 브랜치를 바꿔도 쓰고 있는 설치본은 그대로다.
+# 고친 것을 쓰려면 이 스크립트를 다시 돌린다. 고치는 중인 것을 시험하려면 ./dev.sh 를 쓴다.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +34,7 @@ nocode=
 nosched=
 nocomp=
 noview=
+live=
 while [ $# -gt 0 ]; do
   case "$1" in
     --brain) brain=$2; shift 2 ;;
@@ -43,25 +48,50 @@ while [ $# -gt 0 ]; do
     --no-schedule) nosched=1; shift ;;
     --no-companions) nocomp=1; shift ;;
     --no-view) noview=1; shift ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --live) live=1; shift ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "모르는 옵션: $1 (도움말: ./install.sh --help)" >&2; exit 2 ;;
   esac
 done
 
 say() { printf '%s\n' "$*"; }
-changeling() { python3 "$here/plugin/scripts/changeling.py" "$@"; }
-
 command -v python3 >/dev/null 2>&1 || { say "python3이 필요합니다 (3.8 이상)."; exit 1; }
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' || { say "python 3.8 이상이 필요합니다."; exit 1; }
 
 config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 home=${CHANGELING_HOME:-$HOME/.changeling}
+
+# 설치본(키트 사본)을 만든다. 새 사본을 옆에 다 만든 뒤 바꿔 넣으므로, 복사가 중간에 실패해도 쓰던 설치본은 그대로다.
+# 떠 있는 세션의 훅은 같은 자리를 부르므로 바꿔 넣은 뒤의 사본을 쓴다.
+kit="$home/kit"
+stage_kit() {
+  mkdir -p "$home"
+  rm -rf "$kit.new" "$kit.old"
+  mkdir "$kit.new"
+  for p in .claude-plugin plugin view install.sh uninstall.sh dev.sh; do
+    [ ! -e "$here/$p" ] || cp -R "$here/$p" "$kit.new/$p"
+  done
+  find "$kit.new" -name __pycache__ -type d -prune -exec rm -rf {} +
+  printf '%s\n' "$here" >"$kit.new/.source"
+  [ ! -e "$kit" ] || mv "$kit" "$kit.old"
+  mv "$kit.new" "$kit"
+  rm -rf "$kit.old"
+}
+src=$here
+if [ -z "$live" ]; then
+  # 설치본 안의 install.sh 를 돌렸으면 복사할 것이 없다
+  [ "$(cd "$here" && pwd -P)" = "$(cd "$kit" 2>/dev/null && pwd -P)" ] || stage_kit
+  src=$kit
+elif [ -f "$kit/.source" ] && [ "$(cd "$here" && pwd -P)" != "$(cd "$kit" && pwd -P)" ]; then
+  rm -rf "$kit"  # 원본을 그대로 쓰므로 예전 설치본은 쓰이지 않는다
+fi
+changeling() { python3 "$src/plugin/scripts/changeling.py" "$@"; }
 # 이 스크립트가 넣은 것만 적어 둔다. uninstall.sh 는 여기 적힌 것만 지운다(전부터 있던 것은 건드리지 않는다).
 added() { mkdir -p "$home"; grep -qxF "$1" "$home/added" 2>/dev/null || printf '%s\n' "$1" >>"$home/added"; }
 has_plugin() { claude plugin list --json 2>/dev/null | python3 -c 'import json,sys; sys.exit(0 if any(p["id"].startswith(sys.argv[1] + "@") for p in json.load(sys.stdin)) else 1)' "$1"; }
 
 install_plugin() {
-  out=$(claude plugin marketplace add "$here" 2>&1) || { say "$out" | tail -2; return 1; }
+  out=$(claude plugin marketplace add "$src" 2>&1) || { say "$out" | tail -2; return 1; }
   out=$(claude plugin install changeling@changeling --scope user --yes 2>&1) || { say "$out" | tail -2; return 1; }
 }
 
@@ -74,7 +104,7 @@ copy_plugin() {
   fi
   mkdir -p "$config_dir/skills"
   rm -rf "$dst.new"
-  cp -R "$here/$1" "$dst.new"
+  cp -R "$src/$1" "$dst.new"
   rm -rf "$dst"
   mv "$dst.new" "$dst"
 }
@@ -114,7 +144,7 @@ note() { notes="$notes
 if [ "$installed" != brain-only ]; then
   if [ -z "$noperm" ]; then
     # 두뇌는 프로젝트 폴더 밖에 있다. 규칙이 없으면 세션에서 두뇌를 읽고 고칠 때마다 승인 창이 뜬다(뒤 정리는 자기 권한으로 돈다).
-    python3 "$here/plugin/scripts/permissions.py" add
+    python3 "$src/plugin/scripts/permissions.py" add
   fi
 
   if [ -z "$noview" ]; then
@@ -180,23 +210,27 @@ if [ -z "$nodense" ] && [ "${CHANGELING_DENSE:-}" != off ]; then
   # Linux 에서는 PyPI 의 PyTorch 가 GPU용 라이브러리를 함께 받는다(잠금 파일의 파일 크기 합계 2.9GB + 모델 0.3GB)
   [ "$(uname -s 2>/dev/null)" != Linux ] || size="Linux에서는 PyTorch가 GPU용 라이브러리까지 받아 약 3.2GB를 내려받습니다. 빼려면 --no-dense 로 다시 설치합니다."
   say "의미 검색을 설치합니다. $size 모델은 이 컴퓨터에서만 돕니다."
-  python3 "$here/plugin/scripts/dense_setup.py" install || note "의미 검색을 설치하지 못했습니다. 글자 검색으로 동작하고, 뒤에서 다시 시도합니다."
+  python3 "$src/plugin/scripts/dense_setup.py" install || note "의미 검색을 설치하지 못했습니다. 글자 검색으로 동작하고, 뒤에서 다시 시도합니다."
 elif [ -n "$nodense" ]; then
-  python3 "$here/plugin/scripts/dense_setup.py" off >/dev/null
+  python3 "$src/plugin/scripts/dense_setup.py" off >/dev/null
 fi
 
 if [ "$installed" != brain-only ] && [ -z "$nocode" ] && [ "${CHANGELING_CODEMAP:-}" != off ]; then
   say ""
   say "코드 지도를 설치합니다. 엔진(graphify) 약 25MB를 내려받고 디스크 약 125MB를 씁니다(파이썬 3.12가 없으면 그것도 받습니다). 코드는 이 컴퓨터에서만 읽습니다."
-  python3 "$here/plugin/scripts/codemap_setup.py" install || note "코드 지도를 설치하지 못했습니다. 코드는 grep 으로 찾고, 뒤에서 다시 시도합니다."
+  python3 "$src/plugin/scripts/codemap_setup.py" install || note "코드 지도를 설치하지 못했습니다. 코드는 grep 으로 찾고, 뒤에서 다시 시도합니다."
 elif [ -n "$nocode" ]; then
-  python3 "$here/plugin/scripts/codemap_setup.py" off >/dev/null
+  python3 "$src/plugin/scripts/codemap_setup.py" off >/dev/null
 fi
 
 say ""
 case "$installed" in
   plugin)
-    say "설치 방식: 플러그인 (changeling@changeling). 이 폴더에서 바로 읽으므로 폴더를 옮기면 install.sh를 다시 돌려야 합니다: $here" ;;
+    if [ -n "$live" ]; then
+      say "설치 방식: 플러그인 (changeling@changeling). 이 폴더에서 바로 읽으므로 고친 것이 다음 세션부터 실리고, 폴더를 옮기면 install.sh를 다시 돌려야 합니다: $here"
+    else
+      say "설치 방식: 플러그인 (changeling@changeling). 설치본: $kit (원본 $here 를 고쳐도 그대로이고, 고친 것을 쓰려면 install.sh를 다시 돌립니다)"
+    fi ;;
   skills-dir)
     say "설치 방식: $config_dir/skills/changeling 에 복사. 키트를 갱신하면 install.sh --mode skills-dir 를 다시 돌립니다." ;;
   brain-only)

@@ -2,7 +2,10 @@
 
 모든 테스트는 임시 폴더의 두뇌·설정·Claude 설정 폴더만 쓴다. 실제 ~/.claude, ~/.changeling은 건드리지 않는다.
 """
+import argparse
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import shutil
@@ -11,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 CHANGELING = Path(__file__).resolve().parent.parent / "plugin" / "scripts" / "changeling.py"
@@ -1795,6 +1799,21 @@ class ReachTest(Base):
         self.assertEqual([x["to"] for x in sent], [[self.BOOK + "#구현"], [self.BOOK + "#코드 리뷰"]])
         self.assertEqual(sent[0]["by"], {self.BOOK + "#구현": "구현"}, "무슨 말에 실렸는지 남긴다")
 
+    def test_a_subagent_gets_the_criteria_its_session_was_given(self):
+        """일을 서브에이전트에 맡겨도 그 세션에 실었던 기준이 서브에이전트에 실린다(SubagentStart 훅)."""
+        self.book()
+        self.assertEqual(self.context("subagent-start", {"session_id": "s1", "agent_id": "a1", "agent_type": "Explore"}), "",
+                         "실은 기준이 없는 세션의 서브에이전트에는 아무것도 싣지 않는다")
+        self.ask("s1", "배송 알림 기능을 구현해 줘")
+        ctx = self.context("subagent-start", {"session_id": "s1", "agent_id": "a2", "agent_type": "general-purpose"})
+        self.assertIn("이 일을 맡긴 세션이 지키는 회사 기준", ctx)
+        self.assertIn("proc-launch-review › 구현\n- 새 동작은 `ff_` 플래그 뒤에 두고 기본값을 끈다", ctx)
+        self.assertNotIn("코드 리뷰", ctx, "그 세션에 싣지 않은 기준은 싣지 않는다")
+        out = json.loads(self.hook("subagent-start", {"session_id": "s1", "agent_id": "a3", "agent_type": "Explore"}))
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SubagentStart")
+        self.assertEqual(self.context("subagent-start", {"session_id": "s9", "agent_id": "a4", "agent_type": "Explore"}), "",
+                         "다른 세션의 기준은 싣지 않는다")
+
     def test_a_review_request_after_a_pasted_diff_gets_the_criteria(self):
         """디프를 붙여 넣고 끝에 리뷰를 시켜도 그 일의 기준이 실린다. 요청의 앞 400자만 보던 때는 싣지 못했다."""
         self.book()
@@ -3297,6 +3316,156 @@ class AdoptTest(WithFakeClaude):
         items = self.plan()
         self.assertIn("처리: keep\t", items["instructions"])
         self.assertIn("링크", items["instructions"])
+
+
+class ProjectTest(Base):
+    """두뇌 안의 도구 사본: Claude 프로젝트의 폴더 접근처럼 두뇌 폴더만 열리고 훅이 돌지 않는 곳에서 쓰는 길."""
+
+    def tool(self):
+        return self.brain / ".changeling" / "tool"
+
+    def test_init_puts_a_tool_copy_in_the_brain_that_git_ignores(self):
+        t = self.tool()
+        self.assertTrue((t / "scripts" / "changeling.py").exists())
+        self.assertTrue((t / "skills" / "work" / "SKILL.md").exists(), "절차를 읽을 스킬 사본이 없다")
+        self.assertFalse((t / "eval").exists(), "검색 평가 자료까지 복사했다")
+        self.assertFalse(list(t.rglob("__pycache__")))
+        r = subprocess.run(["git", "status", "--porcelain"], cwd=self.brain, capture_output=True, text=True, env=self.env)
+        self.assertNotIn(".changeling", r.stdout, "도구 사본이 두뇌의 git 에 들어간다")
+
+    def test_copy_is_left_alone_until_the_kit_changes(self):
+        stamp = (self.tool() / ".stamp").read_text(encoding="utf-8")
+        marker = self.tool() / "scripts" / "marker"
+        marker.write_text("x", encoding="utf-8")
+        self.hook("session-start", {"source": "startup"})
+        self.assertTrue(marker.exists(), "바뀐 것이 없는데 사본을 다시 만들었다")
+        m = load(self.env)
+        (self.tool() / ".stamp").write_text("old", encoding="utf-8")  # 키트가 바뀐 것과 같다
+        with unittest.mock.patch.dict(os.environ, self.env):
+            self.assertTrue(m.install_tool(self.brain))
+        self.assertFalse(marker.exists(), "키트가 바뀌었는데 사본을 새로 맞추지 않았다")
+        self.assertEqual((self.tool() / ".stamp").read_text(encoding="utf-8"), stamp)
+
+    def test_the_copy_finds_its_brain_without_config_or_env(self):
+        env = dict(self.env, CHANGELING_HOME=str(self.tmp / "elsewhere"))  # ~/.changeling 이 없는 곳(프로젝트의 기기 셸)
+        env.pop("CHANGELING_BRAIN")
+        script = self.tool() / "scripts" / "changeling.py"
+        r = subprocess.run([sys.executable, str(script), "status"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(str(self.brain), r.stdout)
+        r = subprocess.run([sys.executable, str(script), "context"], capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("두뇌 안의 도구 사본으로 돌고 있다", r.stdout)
+        self.assertIn(str(self.tool() / "skills"), r.stdout)
+        self.assertIn(str(self.brain), r.stdout)
+        r = subprocess.run([sys.executable, str(script), "new", "domain", "billing", "--desc", "청구"],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.brain / "domain" / "billing.md").exists(), "사본이 다른 두뇌에 썼다")
+        self.assertFalse((self.tmp / "elsewhere" / "config.json").exists() and
+                         "cli" in json.loads((self.tmp / "elsewhere" / "config.json").read_text(encoding="utf-8")))
+
+    def test_context_from_the_installed_tool_has_no_preface(self):
+        out = self.changeling("context").stdout
+        self.assertNotIn("도구 사본으로 돌고", out)
+        self.assertIn("[changeling]", out)
+
+    def test_project_prints_the_guide_and_off_removes_the_copy_for_good(self):
+        out = self.changeling("project").stdout
+        self.assertIn(str(self.brain), out)
+        self.assertIn(f'$HOME/mnt/{self.brain.name}/.changeling/tool/scripts/changeling.py" context', out)
+        self.changeling("project", "--off")
+        self.assertFalse(self.tool().exists())
+        self.hook("session-start", {"source": "startup"})
+        self.assertFalse(self.tool().exists(), "껐는데 세션 시작이 사본을 다시 만들었다")
+        self.changeling("project")
+        self.assertTrue((self.tool() / "scripts" / "changeling.py").exists(), "다시 켜지 않았다")
+
+    def test_no_commit_where_files_cannot_be_deleted(self):
+        (self.brain / "profile.md").write_text("바뀜\n", encoding="utf-8")
+        m = load(self.env)
+        real = Path.unlink
+
+        def unlink(p, *a, **kw):
+            if p.name == "changeling-probe":
+                raise PermissionError(1, "Operation not permitted")
+            return real(p, *a, **kw)
+        before = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=self.brain, capture_output=True, text=True,
+                                env=self.env).stdout
+        with unittest.mock.patch.dict(os.environ, self.env), unittest.mock.patch.object(Path, "unlink", unlink):
+            self.assertFalse(m.deletable(self.brain / ".git"))
+            self.assertFalse(m.snapshot(self.brain, "x"))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                m.cmd_commit(argparse.Namespace(message="x"))
+        self.assertIn("커밋하지 않았습니다", out.getvalue())
+        after = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=self.brain, capture_output=True, text=True,
+                               env=self.env).stdout
+        self.assertEqual(before, after)
+        self.assertFalse((self.brain / ".git" / "index.lock").exists())
+        self.changeling("commit", "-m", "지울 수 있는 곳에서는 커밋한다")
+        self.assertFalse((self.brain / ".git" / "changeling-probe").exists(), "시험 파일이 남았다")
+
+class CorrectionTest(Base):
+    """훅이 없는 곳(Claude Projects의 폴더 접근·클라우드 스레드)에서 받은 교정을 `changeling correction`으로 남긴다."""
+
+    SAID = "보고서 날짜는 항상 YYYY-MM-DD로 쓰라고 했잖아"
+
+    def test_correction_becomes_an_excerpt_a_signal_and_due_work(self):
+        out = self.changeling("correction", self.SAID, "--context", "주간 보고 초안", "--fixed", "날짜 형식을 바꿨다",
+                              "--where", "Claude 프로젝트 결제팀").stdout
+        d = self.brain / "sources" / "raw" / "sessions"
+        [f] = list(d.glob("manual-*.md"))
+        self.assertIn(str(f), out)
+        text = f.read_text(encoding="utf-8")
+        self.assertIn("### 사용자", text)
+        self.assertIn(self.SAID, text)
+        self.assertIn("하던 일: 주간 보고 초안", text)
+        self.assertIn("고친 것: 날짜 형식을 바꿨다", text)
+        self.assertIn("- 폴더: Claude 프로젝트 결제팀", text)
+        self.assertIn("출처: 훅 없이 남긴 교정", text)
+        sig = [json.loads(x) for x in self.read(".changeling/signals.jsonl").splitlines()]
+        self.assertEqual([(x["kind"], x["session_id"], x["via"]) for x in sig], [("correction", f.stem, "manual")])
+        q = [json.loads(x) for x in self.read(".changeling/queue.jsonl").splitlines()]
+        self.assertEqual([(x["session_id"], x["reason"], x["transcript_path"]) for x in q], [(f.stem, "manual", "")])
+        # 교정이 든 대기는 세 개가 쌓이기를 기다리지 않고 다음 정리에서 배운다
+        self.assertIn("정리 대기 세션 1개", self.changeling("maintain", "--why").stdout)
+        self.assertIn("훅 없이 남긴 교정", self.changeling("queue", "list").stdout)
+
+    def test_the_words_count_as_the_users_for_promote(self):
+        self.changeling("correction", self.SAID)
+        self.new("domain", "보고서형식")
+        r = self.changeling("promote", "보고서형식", "--by", "user", "--note", self.SAID,
+                            env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertIn("confirmed", self.read("domain/보고서형식.md"))
+        self.assertEqual(r.returncode, 0)
+
+    def test_background_sessions_cannot_write_user_words(self):
+        r = self.changeling("correction", self.SAID, ok=False, env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("사람이 있는 세션", r.stderr)
+        self.assertFalse((self.brain / ".changeling" / "queue.jsonl").exists())
+
+    def test_too_short_or_secret(self):
+        r = self.changeling("correction", "틀림", ok=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.changeling("correction", "키는 sk-ant-api03-" + "a" * 40 + " 이거 쓰지 말라고 했잖아, 메일은 kim@example.com")
+        [f] = list((self.brain / "sources" / "raw" / "sessions").glob("manual-*.md"))
+        text = f.read_text(encoding="utf-8")
+        self.assertNotIn("sk-ant-api03-", text)
+        self.assertNotIn("kim@example.com", text)
+        self.assertIn("[REDACTED]", text)
+
+    def test_a_queue_line_without_transcript_is_not_read_as_the_current_folder(self):
+        # 빈 transcript_path 를 Path 로 만들면 '.'(있는 폴더)이 된다. 발췌본을 그 폴더로 덮어쓰거나 죽으면 안 된다
+        self.changeling("correction", self.SAID)
+        [f] = list((self.brain / "sources" / "raw" / "sessions").glob("manual-*.md"))
+        before = f.read_text(encoding="utf-8")
+        self.changeling("queue", "digest", f.stem)
+        self.changeling("queue", "digest")
+        self.assertEqual(f.read_text(encoding="utf-8"), before)
+        self.changeling("queue", "done", f.stem, "--note", "교훈 1건")
+        self.assertFalse(self.read(".changeling/queue.jsonl").strip())
 
 
 if __name__ == "__main__":
