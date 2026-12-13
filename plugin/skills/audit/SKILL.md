@@ -16,6 +16,8 @@ disable-model-invocation: true
 
 세션마다 실리는 글을 모두 찾아 크기를 잰다: 사용자 지침 파일(`changeling assets`가 보여 준다), 프로젝트 `CLAUDE.md`, 두뇌의 `rules.md`와 `skills/routes.md`, 스킬 설명 목록(`changeling skills`), 이 플러그인이 세션마다 더하는 양(`claude plugin details changeling@changeling`). 파일별 글자 수를 표로 만든다.
 
+지침 파일 자체의 낡은 내용과 모순(옛 모델을 위한 지시, 없는 파일·명령을 가리키는 줄, 서로 어긋나는 파일)은 Claude Code에 내장된 `/doctor prompt-audit`가 찾는다(v2.1.283 이상, `CLAUDE.md`·`AGENTS.md`·`.claude/`의 규칙·스킬·에이전트를 본다). 사용자에게 그것을 먼저 돌리게 권하고, 이 감사는 내장 기능이 보지 않는 것만 맡는다: 두뇌(`rules.md`, 플레이북, 확정 페이지), 키트가 세션마다 더하는 글, 빼 보기 실험(2번), 교훈과 시험(5·6번). 같은 줄을 두 번 고치지 않게, 내장 기능의 보고에 이미 있는 지적은 표에 다시 올리지 않는다.
+
 줄마다 셋 가운데 하나로 나눈다.
 
 - 코드나 설정에 이미 있는 내용: 지울 후보.
