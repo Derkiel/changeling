@@ -5,3 +5,4 @@ __pycache__/
 .DS_Store
 # 개발 모드(./dev.sh)의 임시 두뇌와 설정
 .dev/
+dist/

@@ -3589,6 +3589,194 @@ class CorrectionTest(Base):
         self.assertFalse(self.read(".changeling/queue.jsonl").strip())
 
 
+class CloudPluginTest(unittest.TestCase):
+    """claude.ai 에 올리는 클라우드판: 맨 위 bin/ 이 없고 훅이 python3 로 도구를 직접 부른다."""
+
+    def test_build_has_no_bin_and_hooks_call_the_script(self):
+        tool = CHANGELING.parent.parent.parent / "tools" / "cloud_plugin.py"
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "changeling"
+            subprocess.run([sys.executable, str(tool), "build", str(out)], check=True, capture_output=True)
+            self.assertFalse((out / "bin").exists())
+            self.assertFalse((out / "skills" / "setup").exists())
+            self.assertTrue((out / ".claude-plugin" / "plugin.json").exists())
+            hooks = json.loads((out / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+            cmds = [h["command"] for gs in hooks.values() for g in gs for h in g["hooks"]]
+            self.assertTrue(cmds)
+            for c in cmds:
+                self.assertTrue(c.startswith('python3 "${CLAUDE_PLUGIN_ROOT}/scripts/changeling.py" hook '), c)
+            z = Path(d) / "probe.zip"
+            subprocess.run([sys.executable, str(tool), "probe", str(z)], check=True, capture_output=True)
+            import zipfile
+            self.assertIn("scripts/probe.py", zipfile.ZipFile(z).namelist())
+
+
+class RemoteTest(Base):
+    """두뇌 원격: 클라우드 스레드가 두뇌 저장소의 클론을 두뇌로 쓰고, 남긴 것은 `changeling-in/` 브랜치로 보낸다.
+    두뇌가 있는 컴퓨터의 `remote sync` 가 inbox/ 와 교정 발췌본만 들이고 나머지는 남겨 둔다(GUIDE 18.8)."""
+
+    def setUp(self):
+        super().setUp()
+        self.bare = self.tmp / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.bare)], check=True, env=self.env)
+        out = self.changeling("remote", "set", str(self.bare)).stdout
+        self.assertIn("올림 됨", out)
+        self.clone = self.tmp / "cloud" / "acme-brain"
+        self.clone.parent.mkdir()
+        subprocess.run(["git", "clone", "-q", str(self.bare), str(self.clone)], check=True, env=self.env, capture_output=True)
+        self.cenv = dict(self.env, CHANGELING_HOME=str(self.tmp / "cloudhome"), CLAUDE_CODE_REMOTE="true",
+                         CLAUDE_PROJECT_DIR=str(self.clone))
+        self.cenv.pop("CHANGELING_BRAIN")
+
+    def cloud(self, *args, stdin=None, ok=True, env=None):
+        r = subprocess.run([sys.executable, str(CHANGELING), *args], input=stdin, capture_output=True, text=True,
+                           env=env or self.cenv, cwd=self.clone)
+        if ok:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r
+
+    def main(self):
+        return subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=self.brain, capture_output=True,
+                              text=True).stdout.strip()
+
+    def branches(self):
+        r = subprocess.run(["git", "for-each-ref", "--format=%(refname:short)", "refs/heads/changeling-in/"],
+                           cwd=self.bare, capture_output=True, text=True)
+        return r.stdout.split()
+
+    def clean(self, d):
+        return subprocess.run(["git", "status", "--porcelain"], cwd=d, capture_output=True, text=True).stdout.strip()
+
+    def test_cloud_session_reads_the_clone_and_leaves_it_clean(self):
+        out = self.cloud("context").stdout
+        self.assertIn("클라우드 세션에서 두뇌 저장소의 클론으로 돌고 있다", out)
+        self.assertIn(str(self.clone), out)
+        envf = self.tmp / "envfile"
+        envf.write_text("", encoding="utf-8")
+        env = dict(self.cenv, CLAUDE_ENV_FILE=str(envf), PATH="/usr/bin:/bin")
+        r = self.cloud("hook", "session-start", stdin=json.dumps({"source": "startup"}), env=env)
+        ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("remote send", ctx)
+        self.assertIn("export PATH=", envf.read_text(encoding="utf-8"))
+        shim = self.tmp / "cloudhome" / "bin" / "changeling"
+        self.assertTrue(os.access(shim, os.X_OK))
+        tip = self.cloud("hook", "prompt-submit", stdin=json.dumps({"prompt": "아니 그거 틀렸잖아, 다시 해", "session_id": "s1"})).stdout
+        self.assertIn("remote send", tip)
+        self.cloud("hook", "session-end", stdin=json.dumps({"session_id": "s1", "transcript_path": str(self.tmp / "x.jsonl")}))
+        self.assertEqual(self.clean(self.clone), "", "클라우드 세션이 읽기만 했는데 클론이 바뀌었다")
+        self.assertFalse((self.clone / ".changeling" / "queue.jsonl").exists(), "클라우드 세션이 정리 대기를 쌓았다")
+
+    def test_cloud_mode_needs_a_remote_marker_and_no_install(self):
+        env = dict(self.cenv)
+        env.pop("CLAUDE_CODE_REMOTE")
+        r = self.cloud("context", ok=False, env=env)
+        self.assertNotIn("클라우드 세션에서", r.stdout)
+        env = dict(self.cenv, CHANGELING_HOME=str(self.tmp / "home"))  # 설치가 있는 컴퓨터는 클라우드로 치지 않는다
+        self.assertNotIn("클라우드 세션에서", self.cloud("context", env=env).stdout)
+
+    def test_cloud_session_without_a_brain_clone_only_says_one_line(self):
+        empty = self.tmp / "a" / "b" / "other-repo"  # 옆 폴더에 두뇌가 없는 자리
+        empty.mkdir(parents=True)
+        env = dict(self.cenv, CLAUDE_PROJECT_DIR=str(empty), HOME=str(empty))
+        r = subprocess.run([sys.executable, str(CHANGELING), "hook", "session-start"], input="{}", capture_output=True,
+                           text=True, env=env, cwd=empty)
+        ctx = json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("두뇌 저장소의 클론이 없어", ctx)
+        self.assertNotIn("setup", ctx)
+        self.assertEqual(list(empty.iterdir()), [], "두뇌가 없는 저장소에 무언가를 만들었다")
+
+    def test_cloud_refuses_everything_but_send(self):
+        for act in ("sync", "status", "off"):
+            r = self.cloud("remote", act, ok=False)
+            self.assertIn("remote send", r.stderr)
+        r = self.changeling("remote", "off", ok=False, env=dict(self.env, CHANGELING_CHILD="1"))
+        self.assertIn("뒤에서 도는 세션", r.stderr)
+
+    def test_send_then_sync_takes_inbox_and_corrections_and_holds_the_rest(self):
+        self.assertIn("보낼 것이 없습니다", self.cloud("remote", "send").stdout)
+        self.cloud("correction", "보고서 날짜는 항상 YYYY-MM-DD로 쓰라고 했잖아", "--where", "결제팀 프로젝트")
+        (self.clone / "inbox").mkdir(exist_ok=True)
+        (self.clone / "inbox" / "term.md").write_text("# 정산일\n매월 25일이다.\n", encoding="utf-8")
+        self.assertIn("보냈습니다: changeling-in/", self.cloud("remote", "send").stdout)
+        self.assertNotIn("log.md", subprocess.run(["git", "show", "--stat", "HEAD"], cwd=self.clone, capture_output=True,
+                                                  text=True).stdout, "클라우드 세션이 log.md 를 고쳐 보냈다")
+        with open(self.clone / "rules.md", "a", encoding="utf-8") as fh:
+            fh.write("- 클라우드에서 고친 규칙\n")
+        out = self.cloud("remote", "send").stdout
+        self.assertIn("저절로 들어가지 않고", out)
+        self.assertIn("rules.md", out)
+        self.assertEqual(len(self.branches()), 2)
+
+        out = self.changeling("remote", "sync").stdout
+        self.assertIn("받아 들인 브랜치 1개, 교정 1건, 올림 됨", out)
+        self.assertIn("남겨 둔 브랜치", out)
+        self.assertIn("rules.md", out)
+        self.assertIn("매월 25일", self.read("inbox/term.md"))
+        self.assertNotIn("클라우드에서 고친 규칙", self.read("rules.md"))
+        [f] = list((self.brain / "sources" / "raw" / "sessions").glob("manual-*.md"))
+        q = [json.loads(x) for x in self.read(".changeling/queue.jsonl").splitlines()]
+        self.assertEqual([(x["session_id"], x["reason"]) for x in q], [(f.stem, "manual")])
+        sig = [json.loads(x) for x in self.read(".changeling/signals.jsonl").splitlines()]
+        self.assertEqual([(x["kind"], x["via"]) for x in sig], [("correction", "cloud")])
+        self.assertIn("[remote] 클라우드에서 받음", self.read("log.md"))
+        self.assertEqual(len(self.branches()), 1, "들인 브랜치를 원격에서 지우지 않았다")
+        self.assertEqual(self.clean(self.brain), "")
+        st = self.changeling("remote", "status").stdout
+        self.assertIn("들이지 않고 남겨 둔 브랜치", st)
+        ctx = self.context("session-start", {"source": "startup"})
+        self.assertIn("저절로 들이지 않은 브랜치", ctx)
+        self.assertNotIn("저절로 들이지 않은 브랜치", self.context("session-start", {"source": "startup"}), "같은 알림을 두 번 했다")
+        # 원격의 main 에 들인 것이 올라가 있다
+        log = subprocess.run(["git", "log", "--oneline", self.main()], cwd=self.bare, capture_output=True, text=True).stdout
+        self.assertIn("클라우드에서 받은 것", log)
+
+    def test_a_secret_in_a_sent_file_is_held_and_rolled_back(self):
+        (self.clone / "inbox").mkdir(exist_ok=True)
+        (self.clone / "inbox" / "a.md").write_text("정상\n", encoding="utf-8")
+        self.cloud("remote", "send")
+        # 보내는 쪽 검사를 건너뛴 브랜치(다른 도구가 올린 것)도 받는 쪽에서 막는다
+        (self.clone / "inbox" / "b.md").write_text(f"키 {FAKE_KEY}\n", encoding="utf-8")
+        r = self.cloud("remote", "send", ok=False)
+        self.assertIn("비밀값", r.stderr)
+        subprocess.run(["git", "add", "-A"], cwd=self.clone, env=self.env, check=True)
+        subprocess.run(["git", "commit", "-qm", "x"], cwd=self.clone, env=self.env, check=True)
+        subprocess.run(["git", "push", "-q", "origin", "HEAD:refs/heads/changeling-in/manual"], cwd=self.clone, env=self.env,
+                       check=True, capture_output=True)
+        out = self.changeling("remote", "sync").stdout
+        self.assertIn("받아 들인 브랜치 1개", out)
+        self.assertIn("비밀값으로 보이는 문자열", out)
+        self.assertFalse((self.brain / "inbox" / "b.md").exists(), "비밀값이 든 파일을 남겼다")
+        self.assertEqual(self.clean(self.brain), "")
+
+    def test_tick_syncs_and_a_diverged_remote_is_not_overwritten(self):
+        (self.clone / "inbox").mkdir(exist_ok=True)
+        (self.clone / "inbox" / "a.md").write_text("받을 것\n", encoding="utf-8")
+        self.cloud("remote", "send")
+        self.changeling("tick")
+        self.assertTrue((self.brain / "inbox" / "a.md").exists(), "예약 실행이 원격과 맞추지 않았다")
+        # 다른 컴퓨터가 main 에 먼저 올렸다
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=self.clone, env=self.env, check=True, capture_output=True)
+        subprocess.run(["git", "reset", "-q", "--hard", "origin/" + self.main()], cwd=self.clone, env=self.env, check=True)
+        (self.clone / "x.md").write_text("x\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=self.clone, env=self.env, check=True)
+        subprocess.run(["git", "commit", "-qm", "other"], cwd=self.clone, env=self.env, check=True)
+        subprocess.run(["git", "push", "-q", "origin", "HEAD:" + self.main()], cwd=self.clone, env=self.env, check=True, capture_output=True)
+        self.new("domain", "새페이지")
+        self.changeling("commit", "-m", "로컬")
+        out = self.changeling("remote", "sync").stdout
+        self.assertIn("올림 안 됨", out)
+        self.assertIn("pull --rebase", out)
+        self.assertIn("두뇌 원격과 맞추지 못했다", self.context("session-start", {"source": "startup"}))
+
+    def test_project_cloud_prints_the_setup_and_instructions(self):
+        out = self.changeling("project", "--cloud", "--kit", "https://github.com/acme/changeling").stdout
+        self.assertIn("되어 있다(" + str(self.bare), out)
+        self.assertIn("remote.git 의 클론", out.replace("remote 의", "remote.git 의"))
+        self.assertIn("git clone -q --depth 1 https://github.com/acme/changeling", out)
+        self.assertIn("criteria --write", out)
+        self.assertIn("changeling-harvest.md", out)
+
+
 if __name__ == "__main__":
     unittest.main()
 
